@@ -271,12 +271,12 @@ def build(start, finish, chain, trail, kind, days, ex, sites=(), allp=(), quota=
     # ночёвки: дни равны по часам хода, а не по километрам (4 км/ч по тропе, 3 — без неё, +1 ч на 400 м набора и на 800 м
     # сброса — как в планировщике); стоянка OSM у границы дня, иначе самая низкая точка рядом; не ближе 1 км к перевалу
     camps, cname = [], {}
+    Tm = [0.0]; L_ = 0
+    for i in range(1, len(G)):
+        while L_ < len(legs) - 1 and i > marks[L_ + 1]: L_ += 1
+        de = E[i] - E[i - 1]
+        Tm.append(Tm[-1] + (D[i] - D[i - 1]) / 1000 / (4.0 if legs[L_][2] == 'trail' else 3.0) + (de / 400 if de > 0 else -de / 800))
     if days and days > 1:
-        Tm = [0.0]; L_ = 0
-        for i in range(1, len(G)):
-            while L_ < len(legs) - 1 and i > marks[L_ + 1]: L_ += 1
-            de = E[i] - E[i - 1]
-            Tm.append(Tm[-1] + (D[i] - D[i - 1]) / 1000 / (4.0 if legs[L_][2] == 'trail' else 3.0) + (de / 400 if de > 0 else -de / 800))
         day = Tm[-1] / days
         near = []
         for la, lo, nm, kd in sites:
@@ -319,7 +319,17 @@ def build(start, finish, chain, trail, kind, days, ex, sites=(), allp=(), quota=
     step = max(1, len(G) // 300)
     order = sorted([(m, dict(name=c['name'], grade=c['grade'], h=c['h'], note=c['note'], ref=c['id'], crossed=c['name'] not in uturn, trail=(('both' if hv[0] and hv[1] else 'one' if hv[0] or hv[1] else 'none') if trail else None))) for c, m, hv in zip(chain, marks[1:-1], halves)] +
                    [(x['i'], dict(name=x['name'], grade=x['grade'], h=x['h'], note=x['note'], ref=x['id'], crossed=True, extra=True)) for x in extra], key=lambda x: x[0])
+    # обзор варианта: дни (км, набор, сброс, часы хода обычным темпом), профиль высот и отметки на нём
+    cut = [0] + sorted(camps) + [len(G) - 1]; day_rows = []
+    for a, b in zip(cut, cut[1:]):
+        day_rows.append(dict(km=round((D[b] - D[a]) / 1000, 1), up=int(sum(max(0.0, E[i] - E[i - 1]) for i in range(a + 1, b + 1))), dn=int(sum(max(0.0, E[i - 1] - E[i]) for i in range(a + 1, b + 1))),
+                             h=round(Tm[b] - Tm[a], 1), hi=int(max(E[a:b + 1])), end=int(E[b]), camp=cname.get(b, '') if b != len(G) - 1 else None,
+                             passes=[x[1]['name'] for x in order if a < x[0] <= b]))
+    pstep = max(1, len(G) // 260); keep = sorted(set(range(0, len(G), pstep)) | {len(G) - 1} | set(camps) | {x[0] for x in order})
+    prof = [[round(D[i] / 1000, 2), int(E[i])] for i in keep]
+    pmarks = [dict(km=round(D[m] / 1000, 2), h=int(E[m]), name=x['name'], grade=x['grade']) for m, x in order]
     return dict(km=round(total / 1000, 1), up=int(up), dn=int(dn), nolink=nolink, legs=len(legs), uturn=uturn, over=over, banned=banned,
+                days=day_rows, hours=round(Tm[-1], 1), prof=prof, pmarks=pmarks, cmarks=[round(D[i] / 1000, 2) for i in sorted(camps)],
                 passes=[x[1] for x in order],
                 camps=[dict(h=int(E[i]), km=round(D[i] / 1000, 1), name=cname.get(i, '')) for i in camps],
                 line=[[round(q[0], 5), round(q[1], 5)] for q in G[::step]] + [[round(G[-1][0], 5), round(G[-1][1], 5)]],

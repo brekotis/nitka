@@ -48,7 +48,7 @@ export function createPlanner(ctx) {
     if (draftT) { clearTimeout(draftT); draftT = 0; if (!P.noSave) sendDraft(); }      // не дождались паузы — отправляем сейчас
     const keep = P.hasDraft && !P.noSave;
     map && map.off('moveend', loadCat); document.removeEventListener('keydown', onKey); document.removeEventListener('click', onClick, true); document.removeEventListener('change', onChange, true); document.removeEventListener('submit', onSubmit, true);
-    P.layer.remove(); P.catLayer.remove(); P.genLayer.remove(); P.hover && P.hover.remove(); P = null; ctx.onClose(keep);
+    P.layer.remove(); P.catLayer.remove(); P.genLayer.remove(); P.gside && P.gside.remove(); P.hover && P.hover.remove(); P = null; ctx.onClose(keep);
   }
   function cancel() {      // ничего не теряется: черновик остаётся, продолжить — с шага «Треки»
     const kept = P.hasDraft;
@@ -417,7 +417,7 @@ export function createPlanner(ctx) {
     const f = P.pts[0], l = P.pts[P.pts.length - 1];
     P.gen = { start: f ? ll(f) : null, finish: l && P.pts.length > 1 ? ll(l) : null, loop: false, km: 60, days: '', trail: true,
       quota: { 'н/к': [0, 0], '1А': [1, 2], '1Б': [0, 1], '2А': [0, 0], '2Б': [0, 0], '3А': [0, 0], '3Б': [0, 0] }, must: [], ban: [], more3: false,
-      pick: f ? (P.pts.length > 1 ? null : 'finish') : 'start', res: [], sel: 0, job: null, secs: 0, shown: [], msg: '', prog: null };
+      pick: f ? (P.pts.length > 1 ? null : 'finish') : 'start', res: [], sel: 0, job: null, secs: 0, shown: [], msg: '', prog: null, sideOff: null };
   }
   function genFlag(q, kind) {
     const m = L.marker(q, { icon: L.divIcon({ className: 'plkw', html: `<div class="gflag ${kind}">${kind === 'start' ? 'С' : 'Ф'}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }), draggable: true, zIndexOffset: 800 }).addTo(P.genLayer);
@@ -439,6 +439,52 @@ export function createPlanner(ctx) {
     }
     if (G.start) genFlag(G.start, 'start');
     if (G.finish && !G.loop) genFlag(G.finish, 'finish');
+    genSide();
+  }
+  // ---------------------------------------------------------------- обзор выбранного варианта — панель справа на карте
+  // Всё о варианте на одном экране: итог, график высот с перевалами и ночёвками, нитка, раскладка по дням, перевалы.
+  function genInfo(v, i) {
+    const pace = PACE[P.auto.pace] || PACE.norm, c = x => String(x).replace('.', ','), nd = (v.days || []).length;
+    const camps = v.plan.pts.filter(p => p.kind === 'camp'); let cn = 0;
+    const chain = v.plan.pts.map((p, k, a) => k === 0 ? (p.name || 'старт') : k === a.length - 1 ? (p.name || 'финиш')
+      : p.kind === 'camp' ? `Н${++cn}` : p.kind === 'pass' || p.kind === 'peak' ? `${p.name}${p.grade || p.h ? ` (${[p.grade, p.h].filter(Boolean).join(', ')})` : ''}` : null).filter(Boolean);
+    const heavy = (v.days || []).filter(d => d.h * pace.k > pace.lim).length;
+    return `<header><b style="color:${VCOL[i % VCOL.length]}">Вариант ${i + 1}</b><span>${c(v.km)} км · +${v.up} −${v.dn} м${nd > 1 ? ` · ${nd} ${pl(nd, 'день', 'дня', 'дней')}` : ''}${v.hours ? ` · ≈ ${fmtH(v.hours * pace.k)} хода` : ''}</span>
+        <button class="icon-btn" data-pl="gside" title="Свернуть обзор">×</button></header>
+      ${genProf(v, i)}
+      <h4>Нитка</h4><p class="gchain">${chain.map(esc).join(' → ')}</p>
+      ${nd ? `<h4>По дням <small>темп «${pace.t}»${heavy ? ` · тяжёлых дней: ${heavy}` : ''}</small></h4>
+        <table class="gdays"><thead><tr><th>День</th><th>км</th><th>набор</th><th>сброс</th><th>ход</th><th>${nd > 1 ? 'ночёвка' : 'финиш'}</th></tr></thead><tbody>
+        ${v.days.map((d, k) => `<tr class="${d.h * pace.k > pace.lim ? 'bad' : ''}"><td><b>${k + 1}</b></td><td>${c(d.km)}</td><td>+${d.up}</td><td>−${d.dn}</td><td>${fmtH(d.h * pace.k)}</td><td>${k < nd - 1 ? `Н${k + 1} · ${d.end} м${d.camp ? `<small>${esc(d.camp)}</small>` : ''}` : `${d.end} м`}</td></tr>
+          ${d.passes && d.passes.length ? `<tr class="sub"><td></td><td colspan="5">${d.passes.map(esc).join(', ')}</td></tr>` : ''}`).join('')}
+        <tr class="tot"><td>Всего</td><td>${c(v.km)}</td><td>+${v.up}</td><td>−${v.dn}</td><td>${v.hours ? fmtH(v.hours * pace.k) : ''}</td><td></td></tr></tbody></table>` : ''}
+      ${v.passes.length ? `<h4>Перевалы <small>${v.passes.length}</small></h4><div class="gplist">${v.passes.map(p => `<div><span class="gp" style="--g:${ctx.gcol()[p.grade] || '#7d8a99'}"><b>${esc(p.grade || '?')}</b></span><span><b>${esc(p.name)}</b>${p.h ? `, ${p.h} м` : ''}
+          <small>${[p.extra ? 'по пути' : '', p.crossed === false ? 'без перехода в другую долину' : '', p.trail === 'both' ? 'тропа с обеих сторон' : p.trail === 'one' ? 'тропа с одной стороны' : p.trail === 'none' ? 'без тропы' : ''].filter(Boolean).join(' · ')}</small></span></div>`).join('')}</div>` : ''}
+      <div class="chips"><button class="btn sm go" data-pl="gtake">Взять в маршрут</button><span class="hint">дальше правится как обычно</span></div>`;
+  }
+  function genProf(v, i) {
+    const pr = v.prof; if (!pr || pr.length < 2) return '';
+    const W = 320, H = 118, l = 34, r = 6, t = 20, b = 16, Dm = pr[pr.length - 1][0] || 1; let e0 = Infinity, e1 = -Infinity;
+    pr.forEach(q => { e0 = Math.min(e0, q[1]); e1 = Math.max(e1, q[1]); }); const lo = e0, hi = e1, pad = Math.max(30, (e1 - e0) * 0.08); e0 -= pad; e1 += pad;
+    const x = d => l + (W - l - r) * d / Dm, y = e => t + (H - t - b) * (1 - (e - e0) / (e1 - e0)), col = VCOL[i % VCOL.length];
+    const dl = pr.map((q, k) => (k ? 'L' : 'M') + x(q[0]).toFixed(1) + ' ' + y(q[1]).toFixed(1)).join('');
+    const cm = v.cmarks || [], bounds = [0, ...cm, Dm];
+    return `<svg class="gprof" viewBox="0 0 ${W} ${H}" role="img" aria-label="График высот варианта">
+      <path d="${dl}L${x(Dm).toFixed(1)} ${H - b}L${l} ${H - b}Z" fill="${col}" fill-opacity=".14"/><path d="${dl}" fill="none" stroke="${col}" stroke-width="1.8"/>
+      ${cm.map(d => `<line x1="${x(d).toFixed(1)}" x2="${x(d).toFixed(1)}" y1="${t - 6}" y2="${H - b}" class="gc"/>`).join('')}
+      ${bounds.length > 2 ? bounds.slice(0, -1).map((a, k) => (x(bounds[k + 1]) - x(a) > 16 ? `<text x="${((x(a) + x(bounds[k + 1])) / 2).toFixed(1)}" y="${t - 9}" class="gd">${k + 1}</text>` : '')).join('') : ''}
+      ${(v.pmarks || []).map(m => `<circle cx="${x(m.km).toFixed(1)}" cy="${y(m.h).toFixed(1)}" r="3.2" fill="${ctx.gcol()[m.grade] || '#7d8a99'}" stroke="#fff"><title>${esc(m.name)}${m.grade ? ' · ' + esc(m.grade) : ''} · ${m.h} м</title></circle>`).join('')}
+      <text x="${l - 4}" y="${(y(hi) + 3).toFixed(1)}" class="gy">${hi}</text><text x="${l - 4}" y="${(y(lo) + 3).toFixed(1)}" class="gy">${lo}</text>
+      <text x="${l}" y="${H - 3}" class="gx0">0</text><text x="${W - r}" y="${H - 3}" class="gx">${String(Math.round(Dm * 10) / 10).replace('.', ',')} км</text></svg>`;
+  }
+  function genSide() {
+    const host = getMap() && getMap().getContainer().parentElement; if (!host) return;
+    if (!P.gside) { P.gside = document.createElement('aside'); P.gside.className = 'gside'; host.appendChild(P.gside); }
+    const G = P.gen, v = P.tab === 'gen' && G ? G.res[G.sel] : null, el = P.gside;
+    if (!v) { el.hidden = true; return; }
+    const html = G.sideOff ? `<button class="gside-tab" data-pl="gside">Обзор варианта ${G.sel + 1}</button>` : genInfo(v, G.sel);
+    el.classList.toggle('off', !!G.sideOff); el.hidden = false;
+    if (el.dataset.h !== html) { el.innerHTML = html; el.dataset.h = html; el.scrollTop = 0; }
   }
   function findHtml() {
     return `<form class="plfind" data-plfind><input type="search" name="q" placeholder="Куда идём? Село, вершина, перевал…" autocomplete="off" value="${esc(P.findQ || '')}"><button class="btn sm">Найти</button></form>
@@ -495,7 +541,7 @@ export function createPlanner(ctx) {
           ${v.camps.length ? `<div class="hint">Ночёвки: ${v.camps.map(c => `${String(c.km).replace('.', ',')} км, ${c.h} м${c.name ? ` — <b>${esc(c.name)}</b>` : ''}`).join(' · ')}</div>` : ''}
           ${v.camps.some(c => c.h > 3300) ? `<div class="warnx">Ночёвка на ${Math.max(...v.camps.map(c => c.h))} м — высоко: дни выходят по гребням или ледникам. Поменяй число дней или передвинь ночёвку.</div>` : ''}
           ${v.nolink ? `<div class="warnx">Без тропы ${v.nolink} из ${v.legs} отрезков — там путь по рельефу</div>` : ''}
-          ${i === G.sel ? '<div class="chips"><button class="btn sm go" data-pl="gtake">Взять в маршрут</button><span class="hint">дальше правится как обычно</span></div>' : ''}</div>`).join('')}</div>
+          ${i === G.sel ? `<div class="chips"><button class="btn sm go" data-pl="gtake">Взять в маршрут</button><span class="hint">дальше правится как обычно</span></div><div class="ginline">${genInfo(v, i)}</div>` : ''}</div>`).join('')}</div>
         <button class="btn sm" data-pl="gmore" ${run ? 'disabled' : ''}>Ещё варианты — с другими перевалами</button>` : ''}`;
   }
   function genCycle(c) {      // перевал на карте в подборе: обязательно → не через него → как все
@@ -526,7 +572,9 @@ export function createPlanner(ctx) {
         G.job = null;
         if (!r.ok) G.msg = r.msg; else if (r.warn) G.msg = r.warn;
         else { const n0 = G.res.length; G.res.push(...r.variants); G.sel = n0; r.variants.forEach(v => v.passes.forEach(p => { if (!G.must.some(x => x.id === p.ref)) G.shown.push(p.ref); }));
-          const b = L.latLngBounds(r.variants.flatMap(v => v.line)); getMap().fitBounds(b.pad(0.1)); }
+          const b = L.latLngBounds(r.variants.flatMap(v => v.line)), wide = getMap().getSize().x >= 760;
+          if (P.gen.sideOff == null) P.gen.sideOff = !wide;
+          getMap().fitBounds(b.pad(0.1), wide && !P.gen.sideOff ? { paddingBottomRight: [400, 0] } : {}); genSide(); }
       }
       if (P) { G.prog = null; genRender(); drawCat(); ctx.repaint(); }
     }
@@ -721,7 +769,7 @@ export function createPlanner(ctx) {
   }
   function onClick(e) {
     if (!P) return;
-    const b = e.target.closest('[data-pl]'); if (!b || !b.closest('#panel')) return;
+    const b = e.target.closest('[data-pl]'); if (!b || !(b.closest('#panel') || b.closest('.gside'))) return;
     e.preventDefault(); e.stopPropagation();
     const a = b.dataset.pl, i = +b.dataset.i;
     if (a === 'cancel') cancel(); else if (a === 'done') done(); else if (a === 'undo') undo(); else if (a === 'redo') redo();
@@ -731,7 +779,7 @@ export function createPlanner(ctx) {
     else if (a === 'del') delPoint(i);
     else if (a === 'auto') { P.auto.on = b.dataset.v === '1'; P.campTool = false; planDays(); render(); keepDraft(); }
     else if (a === 'days') { const v = +b.dataset.v; P.auto.days = v ? Math.max(1, (P.auto.shown || 1) + v) : null; planDays(); render(); keepDraft(); }
-    else if (a === 'pace') { P.auto.pace = b.dataset.v; try { localStorage.nitkaPace = P.auto.pace; } catch (er) { /* ок */ } planDays(); render(); }
+    else if (a === 'pace') { P.auto.pace = b.dataset.v; try { localStorage.nitkaPace = P.auto.pace; } catch (er) { /* ок */ } planDays(); render(); genSide(); }
     else if (a === 'camptool') { P.campTool = !P.campTool; ctx.repaint(); }
     else if (a === 'accept') acceptCamps(P.sugg);
     else if (a === 'toend') { const x = P.midNote ? P.pts.indexOf(P.midNote.ref) : -1; if (x >= 0) { snap(); const [q] = P.pts.splice(x, 1); P.pts.push(q); P.sel = P.pts.length - 1; changed(); } }
@@ -742,6 +790,7 @@ export function createPlanner(ctx) {
     else if (a === 'grun') genRun(false); else if (a === 'gmore') genRun(true);
     else if (a === 'gsel') { if (e.target.closest('[data-pl="gtake"]')) return; P.gen.sel = i; genRender(); ctx.repaint(); }
     else if (a === 'gtake') genTake();
+    else if (a === 'gside') { P.gen.sideOff = !P.gen.sideOff; genSide(); }
     else if (a === 'enadd') { const x = (P.enroute || [])[i]; if (x) addCat(x.c); }
     else if (a === 'enall') { const L_ = (P.enroute || []).slice(); if (!L_.length) return; snap(); const u0 = P.undo.length; L_.forEach(x => addCat(x.c)); P.undo.splice(u0, P.undo.length - u0); toast(`Отмечено перевалов: ${L_.length}`); }
     else if (a === 'gmore3') { P.gen.more3 = true; ctx.repaint(); }

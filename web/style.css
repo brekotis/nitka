@@ -861,3 +861,36 @@ svg.plprof .pc_.g { stroke: #459BD6; stroke-dasharray: 2 4; }
 .kcrec { margin-top: 8px; }
 .hint.ok { color: #1E8C4B; margin-top: 6px; }
 .leaflet-container.zfar .leaflet-tooltip.tt.lab { display: none; }
+
+/* подбор: обзор выбранного варианта — панель справа на карте */
+.gside { position: absolute; z-index: 810; top: 56px; right: 12px; width: 372px; max-width: calc(100% - 24px); max-height: calc(100% - 110px); overflow: auto; display: grid; gap: 8px; align-content: start;
+  padding: 12px 14px 14px; background: rgba(255, 255, 255, .97); border: 1.5px solid var(--sky-l); border-radius: 14px; box-shadow: var(--sh-s); font-size: 13.5px; color: var(--ink); }
+.gside.off { padding: 0; border: 0; background: none; box-shadow: none; overflow: visible; width: auto; }
+.gside-tab { border: 1.5px solid var(--navy); background: #fff; color: var(--navy); border-radius: 999px; padding: 6px 14px; font: 700 13.5px var(--head); letter-spacing: .03em; cursor: pointer; box-shadow: var(--sh-s); }
+.gside header, .ginline header { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: start; }
+.gside header b, .ginline header b { font: 800 22px/1.05 var(--head); }
+.gside header span, .ginline header span { grid-column: 1; color: var(--muted); font-variant-numeric: tabular-nums; }
+.gside header .icon-btn { grid-row: 1 / span 2; grid-column: 2; width: 30px; height: 30px; font-size: 20px; color: var(--muted); }
+.gside h4, .ginline h4 { margin: 4px 0 0; font: 700 12.5px var(--head); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.gside h4 small, .ginline h4 small { font: 400 12.5px var(--body); letter-spacing: 0; text-transform: none; margin-left: 6px; }
+.gchain { margin: 0; line-height: 1.45; }
+svg.gprof { width: 100%; height: auto; display: block; background: #F6FAFD; border-radius: 8px; }
+svg.gprof .gc { stroke: #133C6A; stroke-width: 1; stroke-dasharray: 3 3; }
+svg.gprof text { font: 500 9px var(--body); fill: #56677D; }
+svg.gprof .gy { text-anchor: end; } svg.gprof .gx { text-anchor: end; } svg.gprof .gd { text-anchor: middle; font-weight: 700; fill: #133C6A; }
+table.gdays { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+table.gdays th { font: 700 11px var(--head); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); text-align: right; padding: 2px 4px; border-bottom: 1.5px solid var(--sky-l); }
+table.gdays th:first-child, table.gdays th:last-child, table.gdays td:first-child, table.gdays td:last-child { text-align: left; }
+table.gdays td { padding: 3px 4px; text-align: right; border-top: 1px solid #EEF3F8; vertical-align: top; white-space: nowrap; }
+table.gdays td small { display: block; white-space: normal; color: var(--muted); font-size: 12px; }
+table.gdays tr.sub td { white-space: normal; }
+table.gdays td:last-child { font-size: 12.5px; color: #33475f; padding-left: 8px; }
+table.gdays tr.sub td { border-top: 0; padding-top: 0; text-align: left; font-size: 12px; color: var(--muted); }
+table.gdays tr.bad td:nth-child(5) { color: #B00014; font-weight: 600; }
+table.gdays tr.tot td { font-weight: 600; border-top: 1.5px solid var(--sky-l); }
+.gplist { display: grid; gap: 5px; }
+.gplist > div { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: start; }
+.gplist .gp { padding: 2px; }
+.gplist small { display: block; color: var(--muted); font-size: 12px; }
+.ginline { display: none; }
+@media (max-width: 880px) { .gside { display: none; } .ginline { display: grid; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1.5px solid var(--sky-l); } .ginline header .icon-btn, .ginline .chips { display: none; } }
