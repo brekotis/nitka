@@ -804,3 +804,29 @@ svg.plprof .phx { stroke: #133C6A; stroke-width: 1; vector-effect: non-scaling-s
 .gps_ { display: flex; justify-content: space-between; gap: 8px; font-size: 13.5px; color: var(--navy); }
 .campm { width: 14px; height: 14px; border-radius: 4px; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .3); display: grid; place-items: center; opacity: .85; }
 .campm svg { width: 12px; height: 12px; } .campm:hover { transform: scale(1.25); }
+
+table.sum tr.subt td { color: var(--muted); font-size: 13.5px; padding-top: 3px; padding-bottom: 3px; border-bottom: 0; }
+table.sum tr.subt td:first-child { padding-left: 18px; }
+
+/* планировщик: дни и ночёвки */
+.pldn { display: grid; gap: 8px; margin: 10px 0 12px; padding: 12px; border: 1.5px solid var(--sky-l); border-radius: 12px; background: #fff; }
+.pldn-h { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.pldn-h b { font: 800 18px var(--head); color: var(--navy); }
+.pldn-r { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 14px; }
+.pldn .btn.on { background: var(--sun); border-color: var(--sun); color: #0F2540; }
+.stepper { display: inline-flex; align-items: center; border: 1.5px solid var(--sky-l); border-radius: 9px; overflow: hidden; }
+.stepper button { border: 0; background: #EEF6FC; color: var(--navy); font: 800 17px var(--head); width: 34px; height: 30px; cursor: pointer; }
+.stepper button:disabled { opacity: .35; cursor: default; }
+.stepper b { min-width: 38px; text-align: center; font-variant-numeric: tabular-nums; }
+.pldays2 { display: grid; gap: 3px; font-size: 13.5px; }
+.pldays2 > div { display: grid; grid-template-columns: 52px minmax(30px, 1fr) auto auto; gap: 8px; align-items: center; font-variant-numeric: tabular-nums; }
+.pldays2 i { height: 9px; border-radius: 5px; background: #EEF6FC; position: relative; overflow: hidden; }
+.pldays2 u { position: absolute; inset: 0 auto 0 0; border-radius: 5px; background: #3FA066; }
+.pldays2 .warn u { background: #F0A500; }
+.pldays2 .bad u { background: #E2001A; }
+.pldays2 em { font-style: normal; color: var(--muted); min-width: 62px; text-align: right; }
+.pldays2 .bad em { color: #B00014; font-weight: 600; }
+.plk.camp.ghost { background: rgba(255, 255, 255, .92); border-style: dashed; opacity: .95; }
+.plk.camp.ghost svg { opacity: .55; }
+svg.plprof .pc_.g { stroke: #459BD6; stroke-dasharray: 2 4; }
+@media (max-width: 520px) { .pldays2 > div { grid-template-columns: 46px minmax(20px, 1fr) auto; } .pldays2 em { grid-column: 3; } .pldays2 span { grid-column: 1 / -1; grid-row: 2; color: var(--muted); } }

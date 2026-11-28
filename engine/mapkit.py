@@ -369,9 +369,12 @@ class Overlay:
             w = max(2, int(mm(0.42, self.s)))
             col = color or (150, 40, 0)
             r = s * 1.15
-            d.ellipse((x - r * 1.25, y - r * 1.25, x + r * 1.25, y + r * 1.25), fill=(255, 255, 255, 200))
-            d.arc((x - r * 0.35 - 2 * r, y - r, x - r * 0.35, y + r), -55, 55, fill=col, width=w)
-            d.arc((x + r * 0.35, y - r, x + r * 0.35 + 2 * r, y + r), 125, 235, fill=col, width=w)
+            # только скобки, без подложки: рельеф под знаком остаётся виден; белая кайма — чтобы читались на тёмной основе
+            hw = max(1, int(mm(0.22, self.s)))
+            for wd, cl in ((w + 2 * hw, (255, 255, 255, 235)), (w, col)):
+                e = (wd - w) / 2
+                d.arc((x - r * 0.35 - 2 * r - e, y - r - e, x - r * 0.35 + e, y + r + e), -55, 55, fill=cl, width=wd)
+                d.arc((x + r * 0.35 - e, y - r - e, x + r * 0.35 + 2 * r + e, y + r + e), 125, 235, fill=cl, width=wd)
         elif kind == 'obst':
             d.polygon([(x, y - s * 1.2), (x + s * 1.2, y), (x, y + s * 1.2), (x - s * 1.2, y)], fill=HAZ, outline=(255, 255, 255), width=o)
             if text: self._ctext(x, y, text, font(5.2, True, cond=True, scale=self.s), (255, 255, 255))

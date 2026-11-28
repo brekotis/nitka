@@ -268,25 +268,31 @@ def build(start, finish, chain, trail, kind, days, ex, sites=(), allp=(), quota=
             lim = quota.get(g, (0, 0))[1]
             if n > lim: over.append(f'{g or "без категории"} — {n} вместо {lim}' if lim else f'{g or "без категории"} — {n}, а не просил')
     pass_d = [D[m] for m in marks[1:-1]] + [D[x['i']] for x in extra]
-    # ночёвки: стоянка OSM у границы дня, иначе самая низкая точка рядом; не ближе 1 км к перевалу
+    # ночёвки: дни равны по часам хода, а не по километрам (4 км/ч по тропе, 3 — без неё, +1 ч на 400 м набора и на 800 м
+    # сброса — как в планировщике); стоянка OSM у границы дня, иначе самая низкая точка рядом; не ближе 1 км к перевалу
     camps, cname = [], {}
     if days and days > 1:
-        day = total / days
+        Tm = [0.0]; L_ = 0
+        for i in range(1, len(G)):
+            while L_ < len(legs) - 1 and i > marks[L_ + 1]: L_ += 1
+            de = E[i] - E[i - 1]
+            Tm.append(Tm[-1] + (D[i] - D[i - 1]) / 1000 / (4.0 if legs[L_][2] == 'trail' else 3.0) + (de / 400 if de > 0 else -de / 800))
+        day = Tm[-1] / days
         near = []
         for la, lo, nm, kd in sites:
             i = _near_idx(G, (la, lo), 400)
             if i is not None: near.append((i, nm if nm and kd in nm.lower() else f'{kd} «{nm}»' if nm else kd))
         for k in range(1, days):
             t = day * k
-            ok_site = [(abs(D[i] - t), i, nm) for i, nm in near if abs(D[i] - t) <= 0.25 * day and not any(abs(D[i] - pd) < 1000 for pd in pass_d) and i not in camps]
+            ok_site = [(abs(Tm[i] - t), i, nm) for i, nm in near if abs(Tm[i] - t) <= 0.25 * day and not any(abs(D[i] - pd) < 1000 for pd in pass_d) and i not in camps]
             if ok_site:
                 _, i, nm = min(ok_site); camps.append(i); cname[i] = nm; continue
             lo_, hi_ = t - 0.15 * day, t + 0.15 * day
             best = None
             for i in range(len(G)):
-                if not lo_ <= D[i] <= hi_ or any(abs(D[i] - pd) < 1000 for pd in pass_d): continue
+                if not lo_ <= Tm[i] <= hi_ or any(abs(D[i] - pd) < 1000 for pd in pass_d): continue
                 if best is None or E[i] < E[best]: best = i
-            if best is None: best = min(range(len(G)), key=lambda i: abs(D[i] - t))
+            if best is None: best = min(range(1, len(G) - 1), key=lambda i: abs(Tm[i] - t))
             camps.append(best)
         camps.sort()
     # ключевые точки по ходу: старт, перевалы (и «по пути»), ночёвки, финиш

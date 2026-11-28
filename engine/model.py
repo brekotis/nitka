@@ -384,16 +384,29 @@ class Trip:
             self.VARS.append(dict(id=vid, kind=kind, title=(v.get('title') or '').strip() or 'вариант', note=(v.get('note') or '').strip(), lines=ls, shown=shown,
                                   km=L / 1000 * self.kcoef, up=up, dn=dn, frm=frm, to=to, target=target, joins=de < 300,
                                   order=(pos[la] + ia if la is not None else 1e9), objects=[]))
-        n = {'alt': 0, 'exit': 0}
+        # номер варианта — день, от которого он отходит: «зап. дня 3», «зап. дней 9–11», «ав. дня 7»; два на один день — 3а, 3б.
+        # Вариант в стороне от нитки (дня нет) — по порядку: №1, №2
+        n = {'alt': 0, 'exit': 0}; loose = {'alt': 0, 'exit': 0}; same = {}
         for V in sorted(self.VARS, key=lambda V: (V['order'], V['title'])):
-            n[V['kind']] += 1; V['num'] = n[V['kind']]; V['lab'] = ('З' if V['kind'] == 'alt' else 'А') + str(V['num'])
+            n[V['kind']] += 1; V['num'] = n[V['kind']]
+            if V['frm']:
+                span = V['kind'] == 'alt' and V['joins'] and V['to'] and V['to'] > V['frm']
+                V['dnum'] = f"{V['frm']}–{V['to']}" if span else str(V['frm']); V['dword'] = 'дней' if span else 'дня'
+            else:
+                loose[V['kind']] += 1; V['dnum'] = f"№{loose[V['kind']]}"; V['dword'] = ''
+            same.setdefault((V['kind'], V['dnum']), []).append(V)
+        for (kind, dnum), vs in same.items():
+            for i, V in enumerate(vs):
+                sfx = 'абвгдежз'[i % 8] if len(vs) > 1 else ''
+                V['lab'] = ('З' if kind == 'alt' else 'А') + dnum + sfx
+                V['tag'] = ('зап. ' if kind == 'alt' else 'ав. ') + (V['dword'] + ' ' if V['dword'] else '') + dnum + sfx
         self.VARS.sort(key=lambda V: (V['kind'] != 'alt', V['num']))
         vidx = [SegIndex(V['lines']) for V in self.VARS]
         for o in self.OBJ:                       # перевал на варианте, а не на основной нитке, — принадлежит варианту
             o['vars'] = []
             if o['days']: continue
             for V, vi in zip(self.VARS, vidx):
-                if vi.near(o['pt'], 200)[0] < 150: o['vars'].append(V['lab']); V['objects'].append(self.obj_label(o))
+                if vi.near(o['pt'], 200)[0] < 150: o['vars'].append(V['tag']); V['objects'].append(self.obj_label(o))
 
     def var_route(self, V):
         """«от дня 9 до дня 11», «с дня 7 → Кировск»."""
@@ -590,15 +603,26 @@ class Trip:
         P = [self.profile(d) for d in self.DAYS]
         return dict(L=sum(p['L'] for p in P), up=sum(p['up'] for p in P), dn=sum(p['dn'] for p in P))
 
+    def radial_km(self, d=None):
+        """Километры радиальных выходов, вошедшие в зачёт (как в профиле: обратный путь «в одну сторону» не считается)."""
+        L = 0.0
+        for dd in ([d] if d else self.DAYS):
+            D = self.DAYS[dd]
+            for r, shape, once in zip(D['rad'], D['rshape'], D['ronce']):
+                out, back, _ = there_back(r, shape)
+                L += sum(dist(x, y) for x, y in zip(out, out[1:])) + (0.0 if once else sum(dist(x, y) for x, y in zip(back, back[1:])))
+        return L / 1000 * self.kcoef
+
     def summary(self):
         """Сводка для интерфейса: дни, ночёвки, объекты."""
         t = self.totals()
         return dict(
             km=round(t['L'], 1), up=int(round(t['up'])), dn=int(round(t['dn'])), kcoef=self.kcoef, period=self.period(), elev=self.elev_source(),
+            km_rad=round(self.radial_km(), 1), km_main=round(round(t['L'], 1) - round(self.radial_km(), 1), 1), rad_share=round(100 * self.radial_km() / t['L'], 1) if t['L'] else 0,
             days=[dict(n=d, date=self.date(d), km=round(self.profile(d)['L'], 1), up=int(round(self.profile(d)['up'])), dn=int(round(self.profile(d)['dn'])),
                        **({} if not self.day_time(d) else dict(t_start=hm(self.day_time(d)['start'], self.tz), t_end=hm(self.day_time(d)['end'], self.tz),
                           move=dur(self.day_time(d)['move']), n_stops=len(self.day_time(d)['stops']), pause=dur(self.day_time(d)['pause']))),
-                       zmin=int(self.profile(d)['zmin']), zmax=int(self.profile(d)['zmax']), radial=bool(self.DAYS[d]['rad']),
+                       zmin=int(self.profile(d)['zmin']), zmax=int(self.profile(d)['zmax']), radial=bool(self.DAYS[d]['rad']), km_rad=round(self.radial_km(d), 1),
                        objects=[self.obj_label(self.OBJ[m['oi']]) for m in self.profile(d)['marks'] if m.get('oi') is not None and m['first']],
                        key_objects=[self.obj_label(self.OBJ[m['oi']]) for m in self.profile(d)['marks'] if m.get('oi') is not None and m['first'] and self.OBJ[m['oi']]['key']]) for d in self.DAYS],
             rest=sorted(self.REST),
@@ -606,7 +630,7 @@ class Trip:
             objects=[dict(num=o['num'], title=o['title'], grade=o['grade'], h=o['h'], kind=o['kind'], days=o['days'], key=o['key'], vars=o.get('vars', [])) for o in self.OBJ_ORDERED],
             transfers=[dict(a=a, b=b, km=round(dist(p, q) / 1000, 1)) for a, b, p, q in self.TRANSFERS],
             bands=[dict(day=b['day'], title=b['title'], km=round(b['km'], 1)) for b in self.BANDS],
-            variants=[dict(lab=V['lab'], kind=V['kind'], title=V['title'], note=V['note'], route=self.var_route(V), km=round(V['km'], 1),
+            variants=[dict(lab=V['lab'], tag=V['tag'], kind=V['kind'], title=V['title'], note=V['note'], route=self.var_route(V), km=round(V['km'], 1),
                            up=int(round(V['up'])), dn=int(round(V['dn'])), objects=V['objects']) for V in self.VARS],
             plan=self.plan, tz=self.tz,
             move=dur(sum(self.day_time(d)['move'] for d in self.DAYS if self.day_time(d))) if self.TIMES else None)

@@ -384,8 +384,8 @@ class Builder:
             if focus and d != focus: continue
             D = T.DAYS[d]
             for r, f, o in zip(D['rad'], D['rform'], D['ronce']):
-                if D['mains'] and o and f != 'loop': ov.line(r, dcol(d), w * 0.8, casing=(255, 255, 255), casing_mm=0.3, dash=(1.8, 0.9))
-                else: ov.line(r, dcol(d), w, casing=(255, 255, 255), casing_mm=0.35)
+                # любой радиальный выход — пунктиром: и туда-обратно, и кольцо (у кольца ещё стрелки направления)
+                ov.line(r, dcol(d), w * 0.8, casing=(255, 255, 255), casing_mm=0.3, dash=(1.8, 0.9))
             for m in D['mains']: ov.line(m, dcol(d), w, casing=(255, 255, 255), casing_mm=0.35)
             for m in D['mains'] or D['rad']: ov.arrows(m, dcol(d), arrows_every, size_mm=1.9)
             if D['mains']:
@@ -444,7 +444,7 @@ class Builder:
             r = max(runs, key=len); ins = [q for q in r if v.inside(*q, pad=-40)] or r
             q = ins[len(ins) // 2]
             # на карте «З1» читается как «31» — пишем словом
-            t = ('зап. ' if V['kind'] == 'alt' else 'ав. ') + str(V['num']) + (f" → {V['target']}" if V['kind'] == 'exit' and V['target'] else '')
+            t = V['tag'] + (f" → {V['target']}" if V['kind'] == 'exit' and V['target'] else '')
             ov.label(*q, t, pt - 0.2, bold=True, color=(255, 255, 255), halo=None, bg=ALT_COL if V['kind'] == 'alt' else EXIT_INK, gap_mm=1.2, force=True, leader=True)
         if pois == 'label':
             for o in pl:
@@ -484,10 +484,10 @@ class Builder:
         if len(T.DAYS) > 1:
             items += [(g_track(DAYC[0]), 'нитка, нечётные дни; ▶ направление'), (g_track(DAYC[1]), 'нитка, чётные дни')]
         else: items.append((g_track(DAYC[0]), 'нитка маршрута; ▶ направление'))
-        if self.has_rad: items.append((g_dash(DAYC[0], 0.6), 'радиальный выход'))
+        if any(D['rad'] for D in T.DAYS.values()): items.append((g_dash(DAYC[0], 0.6), 'радиальный выход'))
         vv = [V for V, _ in getattr(self, '_vis_vars', [])] if view is not None else T.VARS
-        if any(V['kind'] == 'alt' for V in vv): items.append((g_dash(ALT_COL, 0.5), 'запасной вариант (зап. 1, 2…)'))
-        if any(V['kind'] == 'exit' for V in vv): items.append((g_exit(), 'аварийный выход (ав. 1, 2…)'))
+        if any(V['kind'] == 'alt' for V in vv): items.append((g_dash(ALT_COL, 0.5), 'запасной вариант: «зап. дня 3» — к какому дню'))
+        if any(V['kind'] == 'exit' for V in vv): items.append((g_exit(), 'аварийный выход: «ав. дня 3» — с какого дня'))
         if T.TRANSFERS or T.GAPS: items.append((g_dash(GREY, 0.45), 'переезд (без трека)'))
         if T.CAMPS: items.append((g_sym('camp', size=3.6), 'ночёвка: №, дата' + ('' if numbers else ', высота')))
         items.append((lambda d, x, y: (g_sym('start', size=3.0)(d, x - mm(1.8), y), g_sym('finish', size=2.8)(d, x + mm(2.2), y)),
@@ -658,7 +658,7 @@ class Builder:
                 d.rounded_rectangle((xx, yr - mm(1.3), xx + mm(4.2), yr + mm(1.3)), radius=int(mm(0.5)), fill=col)
                 d.text((xx + mm(2.1), yr), str(o['num']), font=fb, fill=(255, 255, 255), anchor='mm')
                 t = T.obj_label(o) + ((' · ' + ('дни ' if len(o['days']) > 1 else 'день ') + ', '.join(map(str, o['days']))) if o['days'] else
-                                      (' · вариант ' + ', '.join(('зап. ' if l[0] == 'З' else 'ав. ') + l[1:] for l in o['vars'])) if o.get('vars') else '')
+                                      (' · вариант ' + ', '.join(o['vars'])) if o.get('vars') else '')
                 while d.textlength(t, font=f) > colw - mm(6.5) and len(t) > 8: t = t[:-2].rstrip() + '…'
                 d.text((xx + mm(5.4), yr), t, font=font(6.0, True, cond=True) if o['key'] else f, fill=INK, anchor='lm')
             yy += rows * mm(3.5) + mm(1.5)

@@ -607,12 +607,20 @@ function varList() {
     const a = v.pieces[0].pts[0], e = v.pieces[v.pieces.length - 1].pts.slice(-1)[0], fa = near(a), fe = near(e);
     v.from = fa && fa.day; v.to = fe && fe.day; v.pos = fa ? fa.i : 1e9; v.km = v.pieces.reduce((s, p) => s + (p.km || 0), 0) * k;
     // как в сводке (engine/model.py, var_route): «от дня 9 до дня 11», «от дня 7 → Кировск»
-    const joins = fe && fe.d < 300, tgt = pr.points.filter(q => ['town', 'transport', 'exit', 'house'].includes(q.type)).map(q => ({ q, d: gdist(e, [q.lat, q.lon]) })).sort((x, y) => x.d - y.d)[0];
+    const joins = fe && fe.d < 300; v.joins = joins; const tgt = pr.points.filter(q => ['town', 'transport', 'exit', 'house'].includes(q.type)).map(q => ({ q, d: gdist(e, [q.lat, q.lon]) })).sort((x, y) => x.d - y.d)[0];
     const target = tgt && tgt.d < 3000 ? (tgt.q.name || '').trim() : '', a0 = v.from ? `от дня ${v.from}` : 'отдельно от нитки';
     if (v.kind === 'exit' || !joins) { const b = target || (joins && v.to ? `к нитке, день ${v.to}` : ''); v.route = b ? `${a0} → ${b}` : a0; }
     else v.route = v.to && v.to !== v.from ? `${a0} до дня ${v.to}` : v.from ? `день ${v.from}` : a0;
   }
-  for (const kind of ['alt', 'exit']) vs.filter(v => v.kind === kind).sort((a, b) => a.pos - b.pos).forEach((v, i) => { v.num = i + 1; v.lab = (kind === 'alt' ? 'З' : 'А') + (i + 1); });
+  // номер — день, от которого вариант отходит (как на сервере, model._variants): З3, З9–11, А7; два на день — 3а, 3б; без дня — №1
+  for (const kind of ['alt', 'exit']) {
+    const same = {}; let loose = 0;
+    vs.filter(v => v.kind === kind).sort((a, b) => a.pos - b.pos || String(a.title).localeCompare(String(b.title))).forEach((v, i) => {
+      v.num = i + 1; const span = kind === 'alt' && v.joins && v.to && v.to > v.from;
+      v.dnum = v.from ? (span ? `${v.from}–${v.to}` : String(v.from)) : `№${++loose}`; (same[v.dnum] = same[v.dnum] || []).push(v);
+    });
+    Object.values(same).forEach(g => g.forEach((v, i) => { v.lab = (kind === 'alt' ? 'З' : 'А') + v.dnum + (g.length > 1 ? 'абвгдежз'[i % 8] : ''); }));
+  }
   return vs.sort((a, b) => (a.kind !== b.kind ? (a.kind === 'alt' ? -1 : 1) : a.num - b.num));
 }
 function varCard(v, all) {
@@ -1352,12 +1360,23 @@ function stepMaps() {
       ${sm ? summaryHtml(sm, b) : ''}
     </section></div>`;
 }
+// Под «Всего»: сколько из километража — основная нитка, сколько — радиальные выходы. По методике (пеш. 30.05.2023, п. 1.1;
+// Правила, п. 1.9.16.1) основная часть — не меньше 75 % нормативной длины категории; у лыжной — 70 %
+const NORM_KM = { 'горный': [100, 120, 140, 150, 160, 160], 'лыжный': [100, 140, 180, 210, 240, 270] }, NORM_PESH = [100, 120, 140, 170, 210, 250];
+function radRows(sm, hasT) {
+  if (!sm.km_rad) return '';
+  const rest = 4 + (hasT ? 4 : 0), kind = ((P() || {}).meta || {}).kind, part = kind === 'лыжный' ? 0.7 : 0.75;
+  const need = (NORM_KM[kind] || NORM_PESH).map(v => v * part); let cs = 0; need.forEach((v, i) => { if (sm.km_main >= v) cs = i + 1; });
+  const rule = cs ? `основной части хватает на ${cs} к.с.${cs < 6 ? ` (для ${cs + 1} к.с. нужно ${km(need[cs])} км)` : ''}` : `основной части мало для 1 к.с. — нужно ${km(need[0])} км`;
+  return `<tr class="subt"><td colspan="2">основной маршрут</td><td class="n">${km(sm.km_main)}</td><td colspan="${rest}"><span class="${cs ? 'hint' : 'warnx'}" title="По методике основная часть маршрута — не меньше ${part * 100} % нормативной длины для категории сложности">${rule}</span></td></tr>
+    <tr class="subt"><td colspan="2">радиальные выходы</td><td class="n">${km(sm.km_rad)}</td><td colspan="${rest}"><span class="hint">${km(sm.rad_share)} % маршрута</span></td></tr>`;
+}
 function summaryHtml(sm, b) {
   const hasT = !!(sm && sm.days && sm.days.some(d => d.t_start));
   return `${sm && sm.days ? `<div class="sec"><h3>${isPlan() ? 'График движения (план)' : 'Сводка по дням'} <span class="hint" style="text-transform:none;letter-spacing:0;font:400 13.5px var(--body)">— ${isPlan() ? 'для заявки' : 'для графика движения'}</span></h3>${b.docx ? `<a class="btn sm" href="${fileUrl('grafik_dvizheniya.docx', true)}" style="justify-self:start">Скачать в Word (docx)</a>` : ''}
         <div class="tblwrap"><table class="sum"><thead><tr><th>День</th><th>Дата</th><th class="n">Км</th><th class="n">Набор</th><th class="n">Сброс</th><th class="n">Высоты, м</th>${hasT ? '<th class="n">Выход</th><th class="n">Приход</th><th class="n">ЧХВ</th><th class="n">Привалы</th>' : ''}<th class="obj">${sm.days.some(d => (d.key_objects || []).length) ? 'Определяющие препятствия' : 'Препятствия'}</th></tr></thead><tbody>
         ${sm.days.map(d => `<tr><td>${d.n}</td><td>${d.date}</td><td class="n">${km(d.km)}</td><td class="n">+${d.up}</td><td class="n">−${d.dn}</td><td class="n">${d.zmin}–${d.zmax}</td>${hasT ? `<td class="n">${d.t_start || ''}</td><td class="n">${d.t_end || ''}</td><td class="n">${d.move || ''}</td><td class="n">${d.n_stops ? `${d.n_stops} · ${d.pause}` : ''}</td>` : ''}<td>${esc(((d.key_objects || []).length ? d.key_objects : d.objects).join('; '))}</td></tr>`).join('')}
-        <tr><td colspan="2"><b>Всего</b></td><td class="n"><b>${km(sm.km)}</b></td><td class="n"><b>+${sm.up}</b></td><td class="n"><b>−${sm.dn}</b></td><td></td>${hasT ? `<td></td><td></td><td class="n"><b>${sm.move || ''}</b></td><td></td>` : ''}<td class="hint">${sm.kcoef !== 1 ? `км с коэффициентом ${km(sm.kcoef)}; ` : ''}высоты — ${sm.elev === 'track' ? 'из трека' : 'по модели рельефа'}</td></tr></tbody></table></div>
+        <tr><td colspan="2"><b>Всего</b></td><td class="n"><b>${km(sm.km)}</b></td><td class="n"><b>+${sm.up}</b></td><td class="n"><b>−${sm.dn}</b></td><td></td>${hasT ? `<td></td><td></td><td class="n"><b>${sm.move || ''}</b></td><td></td>` : ''}<td class="hint">${sm.kcoef !== 1 ? `км с коэффициентом ${km(sm.kcoef)}; ` : ''}высоты — ${sm.elev === 'track' ? 'из трека' : 'по модели рельефа'}</td></tr>${radRows(sm, hasT)}</tbody></table></div>
         ${sm.camps.length ? `<div class="hint"><b>Ночёвки:</b> ${sm.camps.map(c => `${c.lab} — ${[c.date, c.name, c.h + ' м'].filter(Boolean).map(esc).join(', ')}`).join('; ')}</div>` : ''}</div>` : ''}
       ${sm && sm.variants && sm.variants.length ? `<div class="sec"><h3>Запасные варианты и аварийные выходы</h3>
         <div class="tblwrap"><table class="sum vtbl"><thead><tr><th>№</th><th>Вариант</th><th>Откуда — куда</th><th class="n">Км</th><th class="n">Набор</th><th class="n">Сброс</th><th>Препятствия</th></tr></thead><tbody>

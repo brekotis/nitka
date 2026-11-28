@@ -71,6 +71,9 @@ def schedule_docx(summary, meta, title):
     total = ['', '', 'Всего', str(S['km']).replace('.', ','), f"+{S['up']}", f"−{S['dn']}"] + (['', '', S.get('move') or ''] if times else []) + ['']
     nums = (3, 4, 5, 6, 7, 8) if times else (3, 4, 5)
     body.append(_table(head, rows, widths, nums, total))
+    if S.get('km_rad'):
+        c = lambda v: str(v).replace('.', ',')
+        body.append(_p(f"В том числе: основной маршрут — {c(S['km_main'])} км, радиальные выходы — {c(S['km_rad'])} км ({c(S['rad_share'])} % протяжённости маршрута).", size=20, after=0))
 
     objs = S.get('objects') or []
     if objs:
