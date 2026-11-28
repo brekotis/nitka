@@ -108,7 +108,7 @@ export function createPlanner(ctx) {
     }
   }
   const snap = () => { P.undo.push(JSON.stringify(P.pts)); if (P.undo.length > 150) P.undo.shift(); P.redo = []; };
-  function changed() { P.prof = P.prof && { ...P.prof, stale: true }; render(); schedProfile(); keepDraft(); }
+  function changed() { P.midNote = null; P.prof = P.prof && { ...P.prof, stale: true }; render(); schedProfile(); keepDraft(); }
   let draftT = 0;
   const draftData = () => ({ pts: P.pts, def: P.def, tol: P.tol, auto: { on: P.auto.on, days: P.auto.days }, t: Date.now(), rc: [...RC].filter(([, v]) => v !== 'busy' && !v.retry).slice(-300) });
   function keepDraft() {
@@ -242,10 +242,27 @@ export function createPlanner(ctx) {
   // ---------------------------------------------------------------- дни и ночёвки
   // День меряем часами хода, а не километрами: 25 км по равнине и 10 км с набором 1200 м — похожие дни.
   // «Предложи» делит маршрут на дни, равные по часам; ночёвки, поставленные руками, стоят на месте.
+  // к какому дню относится отрезок i (между точками i и i+1): день меняется на каждой ночёвке внутри маршрута
+  const DAYCOL = ['#E2001A', '#7A1AAA'];
+  const legDay = i => 1 + P.pts.filter((p, k) => k > 0 && k <= i && k < P.pts.length - 1 && p.kind === 'camp').length;
+  const nDays = () => (P.pts.length > 1 ? legDay(P.pts.length - 2) : 0);
+  function dayHead(d) {      // «День 2 · 9,3 км · +1031 −12 · ≈ 5 ч» — над первым отрезком дня
+    if (nDays() < 2) return '';
+    const pr = P.prof, pace = PACE[P.auto.pace] || PACE.norm; let stat = '';
+    if (pr && !pr.stale && pr.T) {
+      const cut = [0, ...P.pts.map((p, k) => k).filter(k => k > 0 && k < P.pts.length - 1 && P.pts[k].kind === 'camp'), P.pts.length - 1];
+      const a = pr.M[cut[d - 1]], b = pr.M[cut[d]];
+      if (a != null && b != null && b > a) { const t = segStat(pr, a, b); stat = ` · ${kmTxt(t.km * 1000)} км · +${t.up} −${t.dn} · ≈ ${fmtH((pr.T[b] - pr.T[a]) * pace.k)}`; }
+    }
+    return `<div class="pld${d % 2 ? '' : ' even'}"><b>День ${d}</b><span>${stat.replace(/^ · /, '')}</span></div>`;
+  }
   function segStat(pr, a, b) { let up = 0, dn = 0; for (let i = a + 1; i <= b; i++) { const d = pr.E[i] - pr.E[i - 1]; if (d > 0) up += d; else dn -= d; } return { km: (pr.D[b] - pr.D[a]) / 1000, up: Math.round(up), dn: Math.round(dn) }; }
-  function nearestSample(latlng) {
+  // сколько метров считать «рядом на экране»: 90 пикселей при нынешнем масштабе карты, но не меньше 2,2 км
+  const reach = () => { const map = getMap(), c = map.getSize().divideBy(2); return Math.max(2200, geo(map.containerPointToLatLng(c), map.containerPointToLatLng(c.add([100, 0]))) * 0.9); };
+  function nearestSample(latlng, far = 2200) {      // far — дальше стольких метров не ищем (на мелком масштабе «рядом» — это километры)
     const pr = P.prof; if (!pr || pr.stale) return null; const q = [latlng.lat, latlng.lng ?? latlng.lon]; let best = null;
-    for (let i = 0; i < pr.R.length; i++) { const r = pr.R[i]; if (Math.abs(r[0] - q[0]) > 0.02 || Math.abs(r[1] - q[1]) > 0.03) continue; const d = geo(r, q); if (!best || d < best.d) best = { i, d }; }
+    const dla = far / 111000, dlo = far / (111000 * Math.max(0.2, Math.cos(q[0] * Math.PI / 180)));
+    for (let i = 0; i < pr.R.length; i++) { const r = pr.R[i]; if (Math.abs(r[0] - q[0]) > dla || Math.abs(r[1] - q[1]) > dlo) continue; const d = geo(r, q); if (!best || d < best.d) best = { i, d }; }
     return best;
   }
   function campSites(pr) {      // стоянки OpenStreetMap у самой нитки: [{ i, name }]
@@ -314,7 +331,7 @@ export function createPlanner(ctx) {
   function campAt(i) { P.campTool = false; const pr = P.prof; if (i <= 0 || i >= pr.R.length - 1) return toast('Ночёвка в самом начале или конце маршрута дни не делит', true); acceptCamps([{ i, name: '' }]); }
   function campHere(latlng) {
     if (!P.prof || P.prof.stale) return toast('Секунду — пересчитываю маршрут', true);
-    const n_ = nearestSample(latlng), map = getMap();
+    const n_ = nearestSample(latlng, reach()), map = getMap();
     const px = n_ ? map.latLngToContainerPoint(latlng).distanceTo(map.latLngToContainerPoint(P.prof.R[n_.i])) : 1e9;
     if (px > 40) return toast('Нажми на саму линию маршрута — ночёвка встанет на неё', true);
     campAt(n_.i);
@@ -545,8 +562,9 @@ export function createPlanner(ctx) {
       const g = legOf(i), line = g.pts.map(q => [q[0], q[1]]);
       L.polyline(line, { color: '#fff', weight: 10, opacity: .9, interactive: false }).addTo(P.layer);
       const off = g.mode === 'terrain' || g.used === 'terrain';
-      const pl_ = L.polyline(line, { color: g.ok || off ? '#E2001A' : '#B4561A', weight: 5, dashArray: g.mode === 'line' ? '10 7' : off ? '2 8' : null, lineCap: off ? 'round' : 'butt', opacity: g.busy ? .55 : 1 }).addTo(P.layer);
-      pl_.bindTooltip(`Отрезок ${i + 1}–${i + 2} · ${g.mode === 'line' ? 'напрямую' : g.mode === 'terrain' ? 'по рельефу, без тропы' : g.ok ? 'по тропе' : (g.msg || 'тропы нет — по рельефу')}<br><small>нажми — вставить точку здесь</small>`, { sticky: true, className: 'tt' });
+      const day = legDay(i);
+      const pl_ = L.polyline(line, { color: g.ok || off ? DAYCOL[(day - 1) % 2] : '#B4561A', weight: 5, dashArray: g.mode === 'line' ? '10 7' : off ? '2 8' : null, lineCap: off ? 'round' : 'butt', opacity: g.busy ? .55 : 1 }).addTo(P.layer);
+      pl_.bindTooltip(`${nDays() > 1 ? `День ${day} · ` : ''}отрезок ${i + 1}–${i + 2} · ${g.mode === 'line' ? 'напрямую' : g.mode === 'terrain' ? 'по рельефу, без тропы' : g.ok ? 'по тропе' : (g.msg || 'тропы нет — по рельефу')}<br><small>нажми — вставить точку здесь</small>`, { sticky: true, className: 'tt' });
       pl_.on('click', ev => { L.DomEvent.stop(ev); if (P.campTool) return campHere(ev.latlng); addPoint(ev.latlng, i + 1); });
     });
     const sz = touch() ? 30 : 24;
@@ -557,7 +575,10 @@ export function createPlanner(ctx) {
         draggable: true, keyboard: false, zIndexOffset: 500 }).addTo(P.layer);
       m.bindTooltip(`${i === 0 ? 'Старт' : i === P.pts.length - 1 ? 'Финиш' : `Точка ${i + 1}`}${p.name ? ' · ' + esc(p.name) : ''}${p.kind !== 'via' ? ' · ' + KIND[p.kind] : ''}<br><small>тяни — передвинуть, двойной клик — убрать</small>`, { className: 'tt', direction: 'top', offset: [0, -12] });
       m.on('dragstart', () => snap());
-      m.on('dragend', ev => { const c = ev.target.getLatLng(); const q = P.pts[i]; if (q.ref && geo(ll(q), [c.lat, c.lng]) > 150) { q.ref = null; } q.lat = +c.lat.toFixed(6); q.lon = +c.lng.toFixed(6); P.sel = i; changed(); });
+      m.on('dragend', ev => { const c = ev.target.getLatLng(); const q = P.pts[i];
+        // ночёвку двигают вдоль нитки — она встаёт на нитку, маршрут не меняется
+        if (q.kind === 'camp' && moveCamp(i, c)) return;
+ if (q.ref && geo(ll(q), [c.lat, c.lng]) > 150) { q.ref = null; } q.lat = +c.lat.toFixed(6); q.lon = +c.lng.toFixed(6); P.sel = i; changed(); });
       m.on('dblclick', ev => L.DomEvent.stop(ev));
       m.on('click', ev => { L.DomEvent.stop(ev); const now = Date.now(), dbl = P.lastClick && P.lastClick.i === i && now - P.lastClick.t < 400; P.lastClick = { i, t: now };
         if (dbl) { P.lastClick = null; return delPoint(i); } P.sel = i; render(); const r = document.querySelector(`.plp[data-i="${i}"]`); r && r.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
@@ -567,7 +588,7 @@ export function createPlanner(ctx) {
       const m = L.marker([s_.lat, s_.lon], { icon: L.divIcon({ className: 'plkw', html: `<div class="plk camp ghost">${sym('camp')}</div>`, iconSize: [sz, sz], iconAnchor: [sz / 2, sz / 2] }), draggable: true, keyboard: false, zIndexOffset: 400 }).addTo(P.layer);
       m.bindTooltip(`Предложенная ночёвка${s_.name ? ' · ' + esc(s_.name) : ''} · ${kmTxt(s_.km)} км, ${s_.h} м<br><small>нажми — принять, потяни — поставить по-своему</small>`, { className: 'tt', direction: 'top', offset: [0, -12] });
       m.on('click', ev => { L.DomEvent.stop(ev); acceptCamps([s_]); });
-      m.on('dragend', ev => { const c = ev.target.getLatLng(), n_ = nearestSample(c); if (!n_ || n_.d > 600) { toast('Ночёвка должна стоять на линии маршрута — потяни ближе к ней', true); return render(); } acceptCamps([{ i: n_.i, name: '' }]); });
+      m.on('dragend', ev => { const c = ev.target.getLatLng(), n_ = nearestSample(c, reach()); if (!n_ || getMap().latLngToContainerPoint(c).distanceTo(getMap().latLngToContainerPoint(P.prof.R[n_.i])) > 60) { toast('Ночёвка должна стоять на линии маршрута — потяни ближе к ней', true); return render(); } acceptCamps([{ i: n_.i, name: '' }]); });
     });
     drawCat(); ctx.repaint();
   }
@@ -584,7 +605,49 @@ export function createPlanner(ctx) {
     const map = getMap(), cp = map.latLngToContainerPoint(latlng); let near = null;
     for (const c of P.cat.values()) { const p = map.latLngToContainerPoint([c.lat, c.lon]); const d = Math.hypot(p.x - cp.x, p.y - cp.y); if (d < 16 && (!near || d < near.d)) near = { c, d }; }
     if (near && map.getZoom() >= 9) return addCat(near.c);
+    // маршрут уже нарисован, а нажали рядом с ниткой и далеко от финиша — хотят поправить середину, а не продолжить конец
+    const mid = midSpot(latlng);
+    if (mid != null) { addPoint(latlng, mid); P.midNote = { ref: P.pts[mid] }; ctx.repaint(); return; }
     addPoint(latlng);
+  }
+  // Куда вставить точку, если нажали возле уже нарисованной нитки: номер в списке или null (тогда точка идёт в конец).
+  // «Возле» — ближе 70 пикселей к линии и при этом заметно дальше от последней точки, чем от линии.
+  function midSpot(latlng) {
+    const pr = P.prof; if (!pr || pr.stale || P.pts.length < 2) return null;
+    const map = getMap(), cp = map.latLngToContainerPoint(latlng);
+    const n_ = nearestSample(latlng, reach()); if (!n_) return null;
+    const dLine = cp.distanceTo(map.latLngToContainerPoint(pr.R[n_.i])), dEnd = cp.distanceTo(map.latLngToContainerPoint(ll(P.pts[P.pts.length - 1])));
+    const Dm = pr.D[pr.D.length - 1];
+    if (dLine > 70 || dEnd < 2 * dLine + 40 || Dm - pr.D[n_.i] < Math.min(400, Dm * 0.1)) return null;
+    let j = 0; while (j < pr.M.length - 2 && n_.i >= pr.M[j + 1]) j++;
+    return j + 1;
+  }
+  // Ночёвку перетащили. Если её бросили у самой нитки — она встаёт на нитку в этом месте, между теми точками, где нитка там
+  // проходит (а не «сначала до следующей точки, потом назад»), и сам маршрут не меняется. Бросили в стороне — обычный перенос точки.
+  function moveCamp(i, c) {
+    const pr = P.prof; if (!pr || pr.stale || i <= 0 || i >= P.pts.length - 1) return false;
+    const a = P.pts[i - 1], q = P.pts[i], b = P.pts[i + 1], mode = a.mode || P.def;
+    if ((q.mode || P.def) !== mode) return false;                           // по обе стороны от ночёвки отрезки разного вида — не склеить
+    const map = getMap(), cp = map.latLngToContainerPoint(c); let best = nearestSample(c, reach());
+    if (best) best = { ...best, i: Math.min(Math.max(best.i, 1), pr.R.length - 2) };
+    if (!best || cp.distanceTo(map.latLngToContainerPoint(pr.R[best.i])) > 45) return false;      // бросили в стороне от нитки
+    // убираем ночёвку из списка: два её отрезка склеиваются в один по той же линии
+    if (mode !== 'line') {
+      const seg = pr.Rfull.slice(pr.marksR[i - 1], pr.marksR[i + 1] + 1), o1 = RC.get(lkey(a, q, mode, P.tol)), o2 = RC.get(lkey(q, b, mode, P.tol));
+      if (!o1 || o1 === 'busy' || !o2 || o2 === 'busy' || seg.length < 2) return false;
+      RC.set(lkey(a, b, mode, P.tol), { pts: seg, ok: o1.ok && o2.ok, used: o1.used === o2.used ? o1.used : o1.used || o2.used, msg: o1.msg || o2.msg, deg: Math.max(o1.deg || 0, o2.deg || 0) || undefined });
+    }
+    const keep = P.prof, M = pr.M.filter((_, k) => k !== i), marksR = pr.marksR.filter((_, k) => k !== i);
+    P.pts.splice(i, 1);
+    P.prof = { ...pr, M, marksR };                                           // профиль тот же, только без этой ключевой точки
+    const before = P.pts.length;
+    insertCamps([{ i: best.i, name: q.name || '' }]);
+    P.prof = keep;
+    if (P.pts.length === before) {                                           // попали точно в другую точку маршрута — она стала ночёвкой
+      const x = P.pts.findIndex(p => p.kind === 'camp' && geo(ll(p), pr.R[best.i]) < 5); if (x >= 0 && q.name && !P.pts[x].name) P.pts[x].name = q.name;
+    }
+    P.sel = null; changed();
+    return true;
   }
 
   // ---------------------------------------------------------------- панель
@@ -595,7 +658,7 @@ export function createPlanner(ctx) {
     const busy = legs.filter(g => g.busy).length, bad = legs.filter(g => !g.ok).length;
     const step = n === 0 ? 'Нажми на карте старт маршрута.'
       : n === 1 ? 'Теперь — следующую точку: поворот, ночёвку или перевал. Перевалы каталога — значки с категорией на карте: нажми на нужный, и маршрут пройдёт через него.'
-      : 'Добавляй точки дальше — кликом по карте. Тяни точку, чтобы передвинуть; нажми на линию, чтобы вставить точку посередине. Как поставить ночёвки — в блоке «Дни и ночёвки» ниже.';
+      : 'Добавляй точки дальше — кликом по карте. Тяни точку, чтобы передвинуть. Чтобы поправить середину готового маршрута, нажми на линию или рядом с ней — точка встанет между соседними, и нитка пройдёт через неё. Как поставить ночёвки — в блоке «Дни и ночёвки» ниже.';
     const other = ctx.proj().pieces.some(p => p.src !== 'plan' && (p.role === 'main' || p.role === 'radial'));
     const st = i => pr && pr.legS && pr.legS[i] ? `${kmTxt(pr.legS[i].km * 1000)} км · +${pr.legS[i].up} −${pr.legS[i].dn}` : `${kmTxt(legs[i].pts.reduce((s, q, j, a) => j ? s + geo(a[j - 1], q) : 0, 0))} км`;
     const hAt = i => pr && pr.M ? Math.round(pr.E[pr.M[i]]) : null;
@@ -610,6 +673,7 @@ export function createPlanner(ctx) {
         <div class="hint">${P.tol ? `Точка — примерная отметка: если тропа проходит ближе ${P.tol} м от неё, нитка идёт по тропе и к самой точке не сворачивает.` : 'Нитка заходит в каждую точку, даже если тропа проходит рядом.'} Для отрезков «по тропам».</div></div>
       ${findHtml()}
       <div class="edstep plstep"><span>${step}</span></div>
+      ${P.midNote && P.pts.includes(P.midNote.ref) ? `<div class="banner blue plmid"><div>Точка ${P.pts.indexOf(P.midNote.ref) + 1} встала <b>в середину маршрута</b>: ты нажал рядом с уже нарисованной ниткой. Теперь нитка пройдёт через неё — потяни точку, если нужно точнее.</div><div class="chips"><button class="btn sm" data-pl="toend">Нет, это продолжение — в конец</button></div></div>` : ''}
       ${P.hasDraft ? `<div class="hint plnote"><span class="pldraft">${draftText()}</span> · в поход попадёт по «Готово» · <a href="#" data-pl="drop">Отбросить черновик</a></div>` : ''}
       ${other ? '<div class="banner"><div>В походе уже есть загруженный трек — нарисованный маршрут добавится к нему как основная нитка. Если это вариант, отметь его в «Днях».</div></div>' : ''}
       ${n > 1 ? `<div class="pltot">${pr ? `<b>${kmTxt(pr.all.km * 1000)} км</b><span>+${pr.all.up} м</span><span>−${pr.all.dn} м</span>` : ''}<span>${P.dayRows.length ? `${P.dayRows.length} ${pl(P.dayRows.length, 'день', 'дня', 'дней')}` : ''}</span>${busy ? `<span class="hint">ищу тропы: ${busy}</span>` : ''}${bad ? `<span class="warnx">без тропы: ${bad}</span>` : ''}</div>${profSvg()}` : ''}
@@ -621,7 +685,8 @@ export function createPlanner(ctx) {
           <select data-plf="kind" data-i="${i}" aria-label="Что это">${Object.entries(KIND).map(([k, t]) => `<option value="${k}"${p.kind === k ? ' selected' : ''}>${t}</option>`).join('')}</select>
           <span class="hint plh">${p.grade ? esc(p.grade) + ' · ' : ''}${p.h || hAt(i) ? (p.h || hAt(i)) + ' м' : ''}</span>
           <button class="icon-btn" data-pl="del" data-i="${i}" title="Убрать точку">×</button></div>
-        ${i < n - 1 ? `<div class="pll"><span class="seg sm"><button class="${legs[i].mode === 'trail' ? 'on' : ''}" data-pl="lmode" data-i="${i}" data-v="trail" title="По тропам; к точке вне тропы — подход по рельефу">тропа</button><button class="${legs[i].mode === 'terrain' ? 'on' : ''}" data-pl="lmode" data-i="${i}" data-v="terrain" title="Без тропы — по склонам, в обход круч">рельеф</button><button class="${legs[i].mode === 'line' ? 'on' : ''}" data-pl="lmode" data-i="${i}" data-v="line" title="Прямой линией">прямо</button></span>
+        ${i < n - 1 && (i === 0 || p.kind === 'camp') ? dayHead(legDay(i)) : ''}
+        ${i < n - 1 ? `<div class="pll${legDay(i) % 2 ? '' : ' even'}"><span class="seg sm"><button class="${legs[i].mode === 'trail' ? 'on' : ''}" data-pl="lmode" data-i="${i}" data-v="trail" title="По тропам; к точке вне тропы — подход по рельефу">тропа</button><button class="${legs[i].mode === 'terrain' ? 'on' : ''}" data-pl="lmode" data-i="${i}" data-v="terrain" title="Без тропы — по склонам, в обход круч">рельеф</button><button class="${legs[i].mode === 'line' ? 'on' : ''}" data-pl="lmode" data-i="${i}" data-v="line" title="Прямой линией">прямо</button></span>
           <span>${st(i)}</span>${degTxt(i)}${legs[i].busy ? `<span class="hint">${legs[i].mode === 'terrain' ? 'считаю по рельефу…' : 'ищу тропу…'}</span>` : !legs[i].ok ? `<span class="warnx">${esc(legs[i].msg || 'тропы нет — по рельефу')}</span>` : ''}</div>` : ''}`).join('')}</div>
       ${n ? '<div class="hint">Двойной (или правый) клик по точке на карте — убрать её. Ctrl+Z — отменить.</div>' : ''}`}`;
   }
@@ -669,6 +734,7 @@ export function createPlanner(ctx) {
     else if (a === 'pace') { P.auto.pace = b.dataset.v; try { localStorage.nitkaPace = P.auto.pace; } catch (er) { /* ок */ } planDays(); render(); }
     else if (a === 'camptool') { P.campTool = !P.campTool; ctx.repaint(); }
     else if (a === 'accept') acceptCamps(P.sugg);
+    else if (a === 'toend') { const x = P.midNote ? P.pts.indexOf(P.midNote.ref) : -1; if (x >= 0) { snap(); const [q] = P.pts.splice(x, 1); P.pts.push(q); P.sel = P.pts.length - 1; changed(); } }
     else if (a === 'prof') { if (P.campTool) { const x = profIndex(e, b); if (x != null) campAt(x); } }
     else if (a === 'tab') { P.tab = b.dataset.v; if (P.tab === 'gen') genInit(); P.layer.eachLayer(l => l.setStyle && l.setStyle({ opacity: P.tab === 'gen' ? .25 : 1 })); genRender(); drawCat(); ctx.repaint(); }
     else if (a === 'gpick') { P.gen.pick = b.dataset.v; ctx.repaint(); toast(`Нажми на карте ${b.dataset.v === 'start' ? 'старт' : 'финиш'}`); }

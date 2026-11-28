@@ -41,6 +41,27 @@ def stamp_logo(path, h_mm=12.0):
     img.save(path, dpi=(mk.DPI, mk.DPI), optimize=True)
     return img.width / mk.DPI * 2.54, img.height / mk.DPI * 2.54
 
+def _tint(c, a): return tuple(int(255 - (255 - v) * a) for v in c)
+def g_ret(color):
+    """Образец для условных знаков: обычная заливка графика и бледный обратный путь радиального выхода."""
+    def f(d, x, y):
+        w, h = mm(3.4), mm(1.2)
+        d.polygon([(x - w, y + h), (x - w, y - h * 0.2), (x, y - h), (x, y + h)], fill=_tint(color, 0.3))
+        d.polygon([(x, y + h), (x, y - h), (x + w, y - h * 0.2), (x + w, y + h)], fill=_tint(color, 0.09))
+        d.line([(x - w, y - h * 0.2), (x, y - h), (x + w, y - h * 0.2)], fill=color, width=max(2, int(mm(0.3))))
+        for yy in range(int(y - h), int(y + h), max(3, int(mm(0.8)))): d.line((x, yy, x, yy + mm(0.4)), fill=(150, 150, 150), width=2)
+    return f
+def g_strip(colors):
+    """Образец полоски характера пути у оси расстояний."""
+    def f(d, x, y):
+        w = mm(3.4); n = max(1, min(3, len(colors))); d.line((x - w, y + mm(0.8), x + w, y + mm(0.8)), fill=INK, width=2)
+        for i, c in enumerate(colors[:n]): d.rectangle((x - w + 2 * w * i / n, y - mm(0.7), x - w + 2 * w * (i + 1) / n, y + mm(0.8)), fill=c, outline=tuple(int(v * 0.6) for v in c))
+    return f
+def g_jump():
+    def f(d, x, y):
+        for yy in range(int(y - mm(1.4)), int(y + mm(1.4)), max(3, int(mm(1.3)))): d.line((x, yy, x, yy + mm(0.7)), fill=(90, 90, 90), width=2)
+    return f
+
 def scale_txt(sc): return f'1:{sc:,}'.replace(',', ' ')
 
 WORK_FIELD = (15.3, 18.4)      # поле рабочего листа, см
@@ -362,6 +383,8 @@ class Builder:
             vex.append(info['vex'] / T.kcoef); y += int((PH + 0.45) / 2.54 * DPI)
         d = ImageDraw.Draw(img)
         lx = self.grade_legend(d, x0 + mm(1), y + mm(1.5)) + mm(3); fl = font(5.8, cond=True); seen = []
+        if T.BANDS:                             # образцы выделений: что значит полоска у оси
+            t = 'полоска у оси:'; d.text((lx, y + mm(1.5)), t, font=fl, fill=(80, 80, 80), anchor='lm'); lx += d.textlength(t, font=fl) + mm(1.5)
         for b in T.BANDS:                       # полоски вдоль оси — характер пути
             if b['kind'] in seen: continue
             seen.append(b['kind']); tw = d.textlength(b['title'], font=fl)
@@ -372,7 +395,9 @@ class Builder:
         vt = (', '.join(f'часть {i} — в {km(v)} раза' for i, v in enumerate(vex, 1)) if len(vex) > 1 else f'в {km(vex[0])} раза')
         d.text((x0 + mm(1), y + mm(7.9)), 'Вертикальный масштаб крупнее горизонтального: ' + vt
                + '. На полосе под графиком — день, дата, длина перехода, набор ↑ и сброс ↓ высоты, м.', font=font(5.8, cond=True), fill=(80, 80, 80), anchor='la')
-        if self.has_rad: d.text((x0 + mm(1), y + mm(10.9)), self.RAD_NOTE, font=font(5.8, cond=True), fill=(80, 80, 80), anchor='la')
+        if self.has_rad:                        # образец бледного участка — рядом с пояснением
+            g_ret(DAYC[0])(d, x0 + mm(5), y + mm(12.0))
+            d.text((x0 + mm(10), y + mm(10.9)), self.RAD_NOTE, font=font(5.8, cond=True), fill=(80, 80, 80), anchor='la')
         p = self._file('profile'); img.save(p, dpi=(DPI, DPI), optimize=True)
         size = (self.o.get('logo', True) and stamp_logo(p)) or (img.width / DPI * 2.54, img.height / DPI * 2.54)
         return dict(file=p, w_cm=size[0], h_cm=size[1], note='')
@@ -389,6 +414,7 @@ class Builder:
     def draw_route(self, ov, *, focus=None, w=0.75, arrows_every=22, pt=6.3, day_labels=True, numbers=False, camp_dates=True,
                    camp_heights=False, km_marks=False, pois='label', photos=False, photo_radius=150):
         T = self.T; v = ov.v
+        if self.o.get('labels') == 'small': pt *= 0.85      # «подписи помельче»: когда на листе тесно
         pref = lambda o: [o['lp']] if o.get('lp') else None      # сторона подписи, заданная руками
         # подпись перевала/вершины — цветом категории трудности (чуть темнее знака, чтобы читалась на карте)
         lab_col = lambda o: tuple(int(c * 0.82) for c in GRADE_COL[o['grade']]) if o['grade'] else (BROWN if o['kind'] != 'obst' else (190, 0, 0))
@@ -918,5 +944,9 @@ class Builder:
         yl = box[1] + box[3] + mm(1.0)
         extra = [(g_sym('km', '3', size=2.7, color=dcol(d)), 'километры от начала дня' + (f' ({self.kx.strip()})' if self.kx else ''))]
         if len(T.DAYS) > 1: extra.append((g_track((140, 146, 154), arrow=False, w=0.4), 'нитка соседних дней'))
+        # что значат выделения на графике под картой
+        if rad_here: extra.append((g_ret(dcol(d)), 'бледное на графике — обратный путь, без км'))
+        if any(b['day'] == d for b in T.BANDS): extra.append((g_strip([b['color'][:3] for b in T.BANDS if b['day'] == d]), 'полоска у оси графика — характер пути'))
+        if T.GAPS and any(g[0] == d for g in T.GAPS): extra.append((g_jump(), 'пунктир на графике — переезд'))
         self.put_legend(sh, x, yl, self.legend_items(extra, photos=photos and any(p['day'] == d for p in T.PHOTOS), view=v, focus=d), 3, pt=5.6)
         return self._done(sh, f'day-{d}', note=f'масштаб {scale_txt(sc)}')

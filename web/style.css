@@ -738,6 +738,11 @@ svg.plprof .phx { stroke: #133C6A; stroke-width: 1; vector-effect: non-scaling-s
 .plp .icon-btn { width: 28px; height: 28px; font-size: 18px; color: var(--muted); }
 .pll { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-left: 13px; padding: 3px 0 3px 18px; border-left: 3px solid #E2001A; font-size: 12.5px; color: #33475f; }
 .pll .seg.sm button { padding: 2px 9px; font-size: 12px; }
+.pll.even { border-left-color: #7A1AAA; }
+.pld { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 6px 0 2px 4px; padding: 3px 10px; border-radius: 8px; background: #FDE9EC; font-size: 12.5px; color: #33475f; font-variant-numeric: tabular-nums; }
+.pld b { font: 800 15px var(--head); color: #E2001A; }
+.pld.even { background: #F3E8F8; }
+.pld.even b { color: #7A1AAA; }
 .plkw { background: none; border: 0; }
 .plk { width: 100%; height: 100%; border-radius: 50%; background: #fff; border: 3px solid #133C6A; display: grid; place-items: center; font: 800 12px var(--head); color: #133C6A; box-shadow: 0 1px 4px rgba(0, 0, 0, .3); box-sizing: border-box; }
 .plk svg { width: 78%; height: 78%; }
@@ -838,3 +843,21 @@ svg.plprof .pc_.g { stroke: #459BD6; stroke-dasharray: 2 4; }
 .ride .hint { flex-basis: 100%; }
 .ride.ask { border-color: var(--sun); background: var(--sun-l, #FFF2CC); }
 .day.ridebox > header { background: #5F5F5F; }
+
+/* названия точек на карте редактора (кнопка «Подписи») */
+.leaflet-tooltip.tt.lab { padding: 1px 6px; font-size: 12px; font-weight: 600; background: rgba(255, 255, 255, .9); box-shadow: none; white-space: nowrap; pointer-events: none; }
+.leaflet-tooltip.tt.lab::before { display: none; }
+.mapbar .chip.lab { margin-left: 6px; }
+@media (max-width: 880px) { .ed-body:not(.map-big) .mapbar .chip.lab { display: none; } }
+
+/* коэффициент к километражу: три способа измерить нитку */
+.kc { display: grid; gap: 6px; }
+.seg.kc { display: grid; gap: 0; }
+.seg.kc button { display: grid; gap: 1px; padding-top: 6px; padding-bottom: 6px; line-height: 1.15; height: auto; }
+.seg.kc button b { font: 800 19px var(--head); }
+.seg.kc button small { font: 500 11.5px var(--body); text-transform: none; letter-spacing: 0; white-space: normal; opacity: .9; }
+.kcwhy { margin-top: 8px; padding: 9px 12px; border-left: 4px solid var(--navy); background: #EEF6FC; border-radius: 0 8px 8px 0; font-size: 13.5px; line-height: 1.45; }
+.kcwhy b { font-weight: 600; }
+.kcrec { margin-top: 8px; }
+.hint.ok { color: #1E8C4B; margin-top: 6px; }
+.leaflet-container.zfar .leaflet-tooltip.tt.lab { display: none; }

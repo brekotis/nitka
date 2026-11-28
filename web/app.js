@@ -890,7 +890,7 @@ function renderEditor() {
       <span class="saved">сохранено</span><button class="btn ghost sm tbtn${S.shared ? ' on' : ''}" data-a="share" title="Поделиться — ссылка для просмотра или для совместной правки">${I.share}<span>Поделиться</span></button><button class="btn ghost sm tbtn" data-a="history" title="История — кто и что менял; любую версию можно вернуть">${I.clock}<span>История</span></button><a class="btn sm go dlall" id="dlall" hidden download title="Все готовые листы одним архивом">${I.dl}<span>Скачать всё</span></a><span class="sp"></span><nav class="steps">${stepsHtml}</nav><span class="sp"></span><span class="who">${esc(S.user.name)}</span>`;
   app.innerHTML = `<div class="ed${ro ? ' viewer' : ''}">` + topBar(bar) + `
     <div class="ed-body"><section class="panel" id="panel"></section>
-      <div class="mapwrap"><div id="map"></div><div class="mapbar">${[['otm', 'Топо'], ['gsh100', 'Генштаб'], ['esri', 'Спутник']].map(([id, t]) => `<button class="chip" data-a="base" data-base="${id}">${t}</button>`).join('')}</div></div>
+      <div class="mapwrap"><div id="map"></div><div class="mapbar">${[['otm', 'Топо'], ['gsh100', 'Генштаб'], ['esri', 'Спутник']].map(([id, t]) => `<button class="chip" data-a="base" data-base="${id}">${t}</button>`).join('')}<button class="chip lab${mapLabels() ? ' on' : ''}" data-a="mlabels" title="Показать или скрыть названия точек на карте">Подписи</button></div></div>
       <div class="maphandle" id="maphandle"></div>
     </div>${ro ? '' : `<nav class="tabbar">${stepsHtml}</nav>`}</div>`;
   initMap(); applyMapSize(); paintEditor(true);
@@ -925,7 +925,7 @@ function paintEditor(fit) {
   body.classList.toggle('wide', wide);
   const idx = STEPS.findIndex(s => s[0] === S.step);
   $$('.step').forEach(b => { const i = STEPS.findIndex(s => s[0] === b.dataset.step); b.classList.toggle('on', i === idx); b.classList.toggle('done', i < idx); });
-  $$('.mapbar .chip').forEach(c => c.classList.toggle('on', c.dataset.base === S.base));
+  $$('.mapbar .chip[data-base]').forEach(c => c.classList.toggle('on', c.dataset.base === S.base));
   syncDl(); paintPanel(true);
   if (!wide) { setTimeout(() => { if (!map) return; map.invalidateSize(); drawMap(fit || !mapFitted); }, 0); }
 }
@@ -1014,6 +1014,27 @@ async function upload(files) {
   if (ok) { toast(ok > 1 ? `Загружено файлов: ${ok}` : 'Трек загружен'); paintPanel(true); drawMap(true); }
 }
 
+// Коэффициент к километражу. Линия на карте короче пути по земле; на сколько умножать — зависит от того, как нитка получена.
+// Методика категорирования пешеходного маршрута (ЦМКК, 30.05.2023), п. 1.5; Правила вида спорта (2021), п. 1.9.14.3.
+const KCOEF = [
+  [1, '1,0', 'трек записан в походе', 'GPS с часов или навигатора. Такой трек уже повторяет все повороты тропы, поэтому по методике 2023 года он ни на что не умножается. И для равнины, где линия на карте почти равна пути.'],
+  [1.1, '1,1', 'маршрут нарисован на карте', 'nakarte, планировщик «Нитки», любая линия, проведённая руками, — в горах и на сильно пересечённой местности. Нарисованная линия срезает мелкие повороты, и методика 2023 года добавляет к ней 10 %.'],
+  [1.2, '1,2', 'по Правилам 2021 года', 'Правила вида спорта дают 1,2 для сильно пересечённой местности при любом способе измерения; методика 2023 года оставила 1,2 только для курвиметра по бумажной карте 1:100 000. Ставь, если ваша МКК считает по Правилам.']];
+function kcoefField(k) {
+  const walk = P().pieces.filter(p => (p.role === 'main' || p.role === 'radial') && p.pts.length > 1);
+  const drawn = walk.some(p => p.src === 'plan'), n = walk.reduce((s, p) => s + p.pts.length - 1, 0), step = n ? walk.reduce((s, p) => s + (p.km || 0), 0) * 1000 / n : 0;
+  const recorded = !drawn && (walk.some(p => p.tinfo) || (step > 0 && step <= 60));      // с временем или густой (шаг до 60 м) — записан прибором
+  const rec = !walk.length ? null : recorded ? 1 : 1.1, std = KCOEF.some(([v]) => Math.abs(k - v) < .001);
+  const cur = KCOEF.find(([v]) => Math.abs(k - v) < .001), recT = rec && KCOEF.find(([v]) => v === rec);
+  const why = rec === 1 ? 'трек записан прибором' + (walk.some(p => p.tinfo) ? ' (в нём есть время)' : ' (точки идут густо)') : 'нитка нарисована, а не записана';
+  return `<div class="field"><span>Коэффициент к километражу</span>
+    <div class="seg sm even kc">${KCOEF.map(([v, num, t]) => `<button class="${Math.abs(k - v) < .001 ? 'on' : ''}" data-a="kcoef" data-v="${v}"><b>${num}</b><small>${t}</small></button>`).join('')}</div>
+    <div class="kcwhy">${cur ? `<b>${cur[1]} — ${cur[2]}.</b> ${cur[3]}` : `<b>Свой коэффициент ${km(k, 2)}.</b> Ни методика, ни Правила такого не называют — пригодится, если в вашей МКК считают иначе.`}</div>
+    ${recT ? (std && cur[0] === rec ? `<div class="hint ok">К этому походу подходит: ${why}.</div>`
+      : `<div class="banner blue kcrec"><div>К этому походу по методике подходит <b>${recT[1]}</b>: ${why}.${rec === 1.1 ? ' Если поход по равнине — 1,0.' : ''}</div><div class="chips"><button class="btn sm" data-a="kcoef" data-v="${rec}">Поставить ${recT[1]}</button></div></div>`) : ''}
+    <div class="chips"><span class="hint">Свой:</span><input type="number" step="0.05" min="1" max="3" value="${k}" data-c="kcoef" style="width:84px;min-height:32px;padding:2px 8px" aria-label="Свой коэффициент"><span class="hint">Меняет километры дней, сводки и подписей карт; набор и сброс от него не зависят.</span></div></div>`;
+}
+
 // ---------------------------------------------------------------- шаг 2: дни
 function pieceRow(p, maxDay) {
   return `<div class="pc${S.selPiece === p.id ? ' sel' : ''}" data-a="piece" data-id="${p.id}"><span class="nm">${esc(p.name)}</span><span class="num hint">${km(p.km || 0)} км</span>
@@ -1037,8 +1058,7 @@ function stepDays() {
   return `<h2>Дни</h2><p>Какой кусок нитки — какой день. Всего ≈ <b class="num">${km(total)} км</b>${k !== 1 ? ` (с коэффициентом ${km(k)})` : ''}; точные цифры и набор высоты появятся после сборки.</p>
     <div class="sec">
       <label class="field"><span>Первый день похода</span><input type="date" data-c="start" value="${pr.meta.start_date || ''}"></label>
-      <div class="field"><span>Коэффициент к километражу</span><div class="chips">${[[1, '1,0 — как на карте'], [1.2, '1,2 — горный рельеф']].map(([v, t]) => `<button class="chip${Math.abs(k - v) < .001 ? ' on' : ''}" data-a="kcoef" data-v="${v}">${t}</button>`).join('')}
-        <input type="number" step="0.05" min="1" max="3" value="${k}" data-c="kcoef" style="width:84px;min-height:32px;padding:2px 8px" aria-label="Свой коэффициент"></div></div>
+      ${kcoefField(k)}
       <label class="switch"><input type="checkbox" data-c="oneway" ${pr.meta.radial_one_way !== false ? 'checked' : ''}>Радиальные выходы считать в одну сторону</label>
       ${pr.pieces.some(p => p.tinfo) ? `<label class="field"><span>Часовой пояс похода — для времени выхода и привалов</span><select data-c="tz">${Array.from({ length: 11 }, (_, i) => i + 2).map(h => `<option value="${h}"${(pr.meta.tz ?? browserTz()) === h ? ' selected' : ''}>UTC+${h} · ${TZ_NAMES[h]}</option>`).join('')}</select></label>` : ''}
     </div>
@@ -1366,6 +1386,8 @@ function stepMaps() {
         <div class="hint">${isPlan() ? 'На картах: «нитка — планируемый маршрут», сводка — «график движения (план)».' : 'На картах: «нитка — трек группы».'}${pr.meta.mode ? '' : ' Выбрано по дате похода.'}</div></div>
       <div class="field"><span>Основа</span><div class="chips">${[['otm', 'OpenTopoMap'], ['gsh', 'Генштаб и ГГЦ, где есть']].map(([v, t]) => `<button class="chip${(sh.base || 'otm') === v ? ' on' : ''}" data-a="sbase" data-v="${v}">${t}</button>`).join('')}</div>
         <div class="hint">OpenTopoMap есть везде. Генштаб подробнее в горах, но покрывает не всё — где его нет, подставится OpenTopoMap.</div></div>
+      <div class="field"><span>Подписи на картах</span><div class="chips">${[['normal', 'Обычные'], ['small', 'Мелкие']].map(([v, t]) => `<button class="chip${(sh.labels || 'normal') === v ? ' on' : ''}" data-a="slabels" data-v="${v}">${t}</button>`).join('')}</div>
+        <div class="hint">«Мелкие» — на 15 % меньше: когда перевалов и ночёвок много и подписи закрывают карту.</div></div>
       ${pr.points.some(q => q.type === 'photo') ? `<label class="switch"><input type="checkbox" data-c="sheet" data-f="photos" ${sh.photos !== false ? 'checked' : ''}>Фототочки на картах дней и рабочих листах</label>` : ''}
       ${pr.pieces.some(p => p.tinfo) || pr.points.some(q => q.time) ? `<label class="switch"><input type="checkbox" data-c="sheet" data-f="times" ${sh.times !== false ? 'checked' : ''}><span><b>Время на картах</b><div class="hint">у точек из хронометража и остановок — «10:50 привал на леднике»; у подписи дня — выход и приход</div></span></label>` : ''}
       <label class="switch logo-opt"><input type="checkbox" data-c="sheet" data-f="logo" ${sh.logo !== false ? 'checked' : ''}><img src="/static/img/logo-s.png" alt=""><span><b>Логотип «Восхождения»</b><div class="hint">в правом нижнем углу каждого листа</div></span></label>
@@ -1486,6 +1508,8 @@ function initMap() {
   destroyMap();
   map = L.map('map', { zoomControl: false, attributionControl: true }).setView([55.7, 37.6], 5);
   map.attributionControl.setPrefix(false);
+  const far = () => map.getContainer().classList.toggle('zfar', map.getZoom() < 11);      // издалека названия точек слипаются — прячем
+  map.on('zoomend', far); far();
   L.control.zoom({ position: 'bottomright' }).addTo(map);
   L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(map);
   setBase(); bandLayer = L.layerGroup().addTo(map); pieceLayer = L.layerGroup().addTo(map); pointLayer = L.layerGroup().addTo(map);
@@ -1641,15 +1665,19 @@ function drawPieces() {
   ps.filter(p => p.role === 'exit').forEach(p => { draw(p, { color: '#E2001A', weight: 3.2 }); L.polyline(p.pts.map(q => [q[0], q[1]]), { color: '#111827', weight: 3.2, dashArray: '7 7', interactive: false }).addTo(pieceLayer); });
   ps.filter(p => p.role === 'main' || p.role === 'radial').forEach(p => draw(p, { color: !p.day && ps.some(x => x.day) ? '#F68A1D' : ((p.day || 1) % 2 ? RED : VIOLET), weight: S.selPiece === p.id ? 6.5 : 4, dashArray: p.role === 'radial' && radShape(p) !== 'loop' ? '8 7' : null }));
 }
+const mapLabels = () => { try { return localStorage.nitkaLabels === '1'; } catch (e) { return false; } };
 function drawPoints() {
   if (!pointLayer) return; pointLayer.clearLayers(); markers = {};
-  const many = P().points.length > 400;
+  const many = P().points.length > 400, labels = mapLabels();
   for (const q of P().points) {
     if (q.type === 'skip' && S.selPoint !== q.id) continue;
     if (many && q.type === 'photo' && S.step !== 'points') continue;
     const sel = S.selPoint === q.id;
     const m = L.marker([q.lat, q.lon], { icon: L.divIcon({ className: '', html: `<div class="pm${sel ? ' sel' : ''}${q.on_map === false ? ' off' : ''}">${sym(q.type)}</div>`, iconSize: [22, 22], iconAnchor: [11, 11] }), draggable: sel, zIndexOffset: sel ? 1000 : (q.type === 'photo' ? -100 : 0), keyboard: false });
-    m.bindTooltip(ptTitle(q), { direction: 'top', offset: [0, -10], className: 'tt' });
+    // «Подписи» на карте: названия точек видны всегда (кроме фото — их слишком много), иначе — при наведении
+    const campLab = q.type === 'camp' ? (q.name || (q.date ? `ночёвка ${q.date.slice(8, 10)}.${q.date.slice(5, 7)}` : '')) : '';
+    if (labels && q.type !== 'photo' && q.type !== 'skip' && (q.type !== 'camp' || campLab)) m.bindTooltip(esc(q.type === 'camp' ? campLab : ptTitle(q)), { permanent: true, direction: 'right', offset: [9, 0], className: 'tt lab', interactive: false });
+    else m.bindTooltip(ptTitle(q), { direction: 'top', offset: [0, -10], className: 'tt' });
     m.on('click', ev => { L.DomEvent.stopPropagation(ev); if (S.role === 'view') return; if (S.mode) return mapClick(ev.latlng); S.selPoint = q.id; S.selBand = null; if (!(S.ptab === 'obst' && S.obj.includes(q.type))) S.ptab = 'points'; if (S.step !== 'points') { go(`#/p/${S.pid}/points`); setTimeout(scrollToPoint, 60); } else { showPoint(q); paintPanel(); drawPoints(); scrollToPoint(); } });
     m.on('dragend', () => { const p = m.getLatLng(); q.lat = +p.lat.toFixed(6); q.lon = +p.lng.toFixed(6); dirty(); });
     m.addTo(pointLayer); markers[q.id] = m;
@@ -1695,9 +1723,10 @@ const A = {
   vday(el) { const ll = P().pieces.filter(p => p.day === +el.dataset.d && p.role !== 'skip').flatMap(p => p.pts.map(q => [q[0], q[1]])); if (ll.length && map) { if (isPhone() && mapSize() !== 'big') { S.mapTemp = 'big'; applyMapSize(); } map.fitBounds(L.latLngBounds(ll).pad(0.15)); } },
   async vcopy() { try { const r = await api('POST', `/api/projects/${S.pid}/copy`, undefined, false, 'Делаю копию…'); toast('Копия готова — она твоя, её можно править'); go(`#/p/${r.id}/tracks`); } catch (e) { fail(e); } },
   vlogin() { S.proj = null; S.pid = null; clearInterval(revT); destroyMap(); renderLogin(); },
+  mlabels(el) { const on = !mapLabels(); try { localStorage.nitkaLabels = on ? '1' : '0'; } catch (e) { /* ок */ } el.classList.toggle('on', on); drawPoints(); toast(on ? (map.getZoom() < 11 ? 'Названия точек включены — приблизь карту, издалека они слипаются' : 'Названия точек показаны на карте') : 'Названия точек скрыты — видны при наведении'); },
   base(el) {
     const order = ['otm', 'gsh100', 'esri'];
-    S.base = el.dataset.base === S.base && isPhone() ? order[(order.indexOf(S.base) + 1) % order.length] : el.dataset.base; localStorage.nitkaBase = S.base; setBase(); $$('.mapbar .chip').forEach(c => c.classList.toggle('on', c.dataset.base === S.base)); },
+    S.base = el.dataset.base === S.base && isPhone() ? order[(order.indexOf(S.base) + 1) % order.length] : el.dataset.base; localStorage.nitkaBase = S.base; setBase(); $$('.mapbar .chip[data-base]').forEach(c => c.classList.toggle('on', c.dataset.base === S.base)); },
   'src-del'(el) { const s = P().sources.find(x => x.id === el.dataset.id);
     confirmBox('Убрать файл?', `Все треки и точки из «${esc(s.name)}» уйдут из похода — вместе с правками, которые ты в них сделал.`, 'Убрать', async () => { await flush(); try { S.proj = (await api('POST', `/api/projects/${S.pid}/source-delete`, { id: s.id })).project; S.lastInfo = null; paintPanel(); drawMap(true); } catch (e) { fail(e); } }); },
   piece(el, ev) { if (ev.target.closest('input,select,button')) return; S.selPiece = el.dataset.id; $$('.pc').forEach(r => r.classList.toggle('sel', r.dataset.id === S.selPiece)); drawPieces(); const l = lines[S.selPiece]; l && map.fitBounds(l.getBounds().pad(0.25)); },
@@ -1788,6 +1817,7 @@ const A = {
   wscale(el) { P().sheets.work_scale = +el.dataset.v; dirty(); paintPanel(); },
   scheme(el) { P().sheets.scheme = el.dataset.v; dirty(); paintPanel(); },
   sbase(el) { P().sheets.base = el.dataset.v; dirty(); paintPanel(); },
+  slabels(el) { P().sheets.labels = el.dataset.v; dirty(); paintPanel(); },
   build() { build(); },
   tosettings() { const p = $('.build .panel'); p && p.scrollIntoView({ behavior: 'smooth' }); },
   view(el, ev) { if (ev.target.closest('[data-stop]')) return; lightbox(+el.dataset.i); },

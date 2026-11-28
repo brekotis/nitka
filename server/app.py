@@ -326,6 +326,7 @@ def merge_client(stored, incoming):
         if k in ('region', 'overview', 'work', 'glue', 'days', 'profile', 'photos', 'logo', 'times'): sheets[k] = bool(v)
         elif k == 'work_scale' and v in (50000, 100000, 200000): sheets[k] = v
         elif k == 'scheme' and v in ('auto', 'sheet', 'overview', 'none'): sheets[k] = v
+        elif k == 'labels' and v in ('normal', 'small'): sheets[k] = v
         elif k == 'base' and v in ('gsh', 'otm'): sheets[k] = v
         elif k == 'adjust' and isinstance(v, dict):
             adj = {}
