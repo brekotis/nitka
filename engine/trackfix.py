@@ -358,6 +358,11 @@ def route(a, b, kind='', nogos=()):
     return _brouter(q)
 
 
+def route_road(a, b):
+    """Путь по автодорогам (для переезда на автобусе или машине). None — не получилось."""
+    return _brouter(dict(lonlats=f'{a[1]:.6f},{a[0]:.6f}|{b[1]:.6f},{b[0]:.6f}', profile='car-fast', alternativeidx=0, format='geojson'))
+
+
 def route_via(pts, kind='', nogos=()):
     """Путь по тропам через несколько точек (BRouter, точки по порядку). None — не получилось."""
     prof = 'trekking' if kind == 'вело' else 'hiking-mountain'

@@ -6,7 +6,7 @@ Trip(project) — всё, что раньше было зашито в kdata.py 
 import math, re
 from datetime import date, timedelta
 from . import dem
-from .classify import TYPE, OBJ_TYPES, GRADES, GRADE_COL, BAND, dist, piece_times, time_info, trip_tz, hm, dur
+from .classify import TYPE, OBJ_TYPES, GRADES, GRADE_COL, BAND, RIDE, dist, piece_times, time_info, trip_tz, hm, dur
 
 STEP = 25.0        # шаг выборки по нитке, м
 DENSE_M = 80.0     # медианный шаг трека, до которого его высотам верим (записанный GPS-трек); реже — нарисованный маршрут
@@ -221,6 +221,19 @@ class Trip:
         for a, b in zip(ds, ds[1:]):
             p, q = self._path[a][-1][0], self._path[b][0][0]
             if dist(p, q) > 1000: self.TRANSFERS.append((a, b, p, q))
+        # переезды с треком или проложенные по дороге (role='ride'); такой кусок заменяет прямую «переезд без трека»
+        self.RIDES = []
+        for p in sorted(proj.get('pieces', []), key=lambda p: p.get('order', 0)):
+            if p.get('role') != 'ride' or len(p.get('pts', [])) < 2: continue
+            pts = [(q[0], q[1]) for q in p['pts']]; mode = p.get('ride') if p.get('ride') in RIDE else 'bus'
+            L = sum(dist(x, y) for x, y in zip(pts, pts[1:])) / 1000
+            self.RIDES.append(dict(pts=pts, km=L, mode=mode, word=RIDE[mode], text=f"{RIDE[mode]} · {L:.0f} км" if L >= 1 else RIDE[mode]))
+        def ridden(p, q):
+            for R in self.RIDES:
+                a, e = R['pts'][0], R['pts'][-1]; lim = max(1500.0, 0.25 * dist(p, q))
+                if (dist(a, p) < lim and dist(e, q) < lim) or (dist(a, q) < lim and dist(e, p) < lim): return R
+            return None
+        self.TRANSFER_RIDE = {(a, b): ridden(p, q) for a, b, p, q in self.TRANSFERS}
         self.GAPS = []
         for d in ds:
             P = self._path[d]
@@ -628,7 +641,8 @@ class Trip:
             rest=sorted(self.REST),
             camps=[dict(lab=c['lab'], date=c['date'], h=self.camp_height(c), name=c['name'], after=c['after']) for c in self.CAMPS],
             objects=[dict(num=o['num'], title=o['title'], grade=o['grade'], h=o['h'], kind=o['kind'], days=o['days'], key=o['key'], vars=o.get('vars', [])) for o in self.OBJ_ORDERED],
-            transfers=[dict(a=a, b=b, km=round(dist(p, q) / 1000, 1)) for a, b, p, q in self.TRANSFERS],
+            transfers=[dict(a=a, b=b, km=round(dist(p, q) / 1000, 1), ride=(self.TRANSFER_RIDE.get((a, b)) or {}).get('text')) for a, b, p, q in self.TRANSFERS],
+            rides=[dict(mode=R['mode'], word=R['word'], km=round(R['km'], 1)) for R in self.RIDES],
             bands=[dict(day=b['day'], title=b['title'], km=round(b['km'], 1)) for b in self.BANDS],
             variants=[dict(lab=V['lab'], tag=V['tag'], kind=V['kind'], title=V['title'], note=V['note'], route=self.var_route(V), km=round(V['km'], 1),
                            up=int(round(V['up'])), dn=int(round(V['dn'])), objects=V['objects']) for V in self.VARS],

@@ -75,6 +75,9 @@ def schedule_docx(summary, meta, title):
         c = lambda v: str(v).replace('.', ',')
         body.append(_p(f"В том числе: основной маршрут — {c(S['km_main'])} км, радиальные выходы — {c(S['km_rad'])} км ({c(S['rad_share'])} % протяжённости маршрута).", size=20, after=0))
 
+    tr = [t for t in S.get('transfers') or [] if t.get('ride')]
+    if tr:
+        body.append(_p('Переезды: ' + '; '.join(f"после дня {t['a']} — {t['ride'].replace(' · ', ', ')}" for t in tr) + '. В протяжённость маршрута не входят.', size=20, after=0))
     objs = S.get('objects') or []
     if objs:
         body.append(_p('', after=120)); body.append(_p('Препятствия по ходу маршрута', bold=True, size=24, after=60))

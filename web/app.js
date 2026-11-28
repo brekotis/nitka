@@ -815,7 +815,32 @@ function daysModel() {
   const used = P().pieces.filter(p => p.role === 'main' || p.role === 'radial').sort((a, b) => a.order - b.order);
   const max = Math.max(0, ...used.map(p => p.day || 0));
   const days = []; for (let n = 1; n <= max; n++) days.push({ n, pieces: used.filter(p => p.day === n) });
-  return { days, loose: used.filter(p => !p.day), skipped: P().pieces.filter(p => p.role === 'skip'), max };
+  const rides = P().pieces.filter(p => p.role === 'ride'); rides.forEach(r => { delete r.shown; });
+  return { days, loose: used.filter(p => !p.day), skipped: P().pieces.filter(p => p.role === 'skip'), rides, max };
+}
+// Переезды. Между днями нитка прерывается больше чем на километр — значит, ехали: спросим чем, сервер проложит дорогу.
+// Кусок трека, записанный в автобусе, получает роль «переезд» — в дни и километраж не идёт, на картах серый пунктир.
+const RIDE = { bus: 'автобус', car: 'машина', train: 'поезд', boat: 'катер', lift: 'канатная дорога', other: 'другой транспорт' };
+function dayEnds(pieces) {      // начало и конец нитки дня: по основным кускам, иначе по радиалкам
+  const ps = pieces.filter(p => p.role === 'main'); const a = (ps.length ? ps : pieces).slice().sort((x, y) => x.order - y.order);
+  return a.length ? [a[0].pts[0], a[a.length - 1].pts[a[a.length - 1].pts.length - 1]] : null;
+}
+function rideRow(M, d) {
+  const next = M.days.find(x => x.n > d.n && x.pieces.length); const e0 = dayEnds(d.pieces), e1 = next && dayEnds(next.pieces);
+  if (!e0 || !e1) return '';
+  const p = e0[1], q = e1[0], gap = gdist(p, q); if (gap <= 1000) return '';
+  const lim = Math.max(1500, 0.25 * gap);
+  const r = M.rides.find(x => { const a = x.pts[0], e = x.pts[x.pts.length - 1]; return (gdist(a, p) < lim && gdist(e, q) < lim) || (gdist(a, q) < lim && gdist(e, p) < lim); });
+  if (r) { r.shown = true; return `<div class="ride"><b>Переезд</b><span>${RIDE[r.ride || 'bus']} · ${km(r.km || 0, 0)} км</span><span class="hint">в километраж не входит; на картах — серый пунктир с подписью</span>
+    <span class="ctl"><select data-c="prmode" data-id="${r.id}" aria-label="Чем ехали">${Object.entries(RIDE).map(([k, t]) => `<option value="${k}"${(r.ride || 'bus') === k ? ' selected' : ''}>${t}</option>`).join('')}</select><button class="btn sm ghost" data-a="rideoff" data-d="${d.n}">Убрать</button></span></div>`; }
+  return `<div class="ride ask"><b>Переезд?</b><span>Между днём ${d.n} и днём ${next.n} нитка прерывается на ${km(gap / 1000)} км. Чем ехали?</span>
+    <span class="ctl">${['bus', 'car', 'train', 'boat', 'lift'].map(k => `<button class="chip" data-a="ride" data-d="${d.n}" data-v="${k}">${RIDE[k]}</button>`).join('')}</span>
+    <span class="hint">Для автобуса и машины «Нитка» проложит линию по дороге. На картах появится подпись «автобус · 46 км»; в километраж переезд не входит.</span></div>`;
+}
+// кусок с временем шёл быстрее, чем ходят пешком, — похоже, трекер писал в транспорте
+function fastPieces() {
+  const kind = P().meta.kind; if (kind === 'вело' || kind === 'водный' || kind === 'авто') return [];
+  return P().pieces.filter(p => (p.role === 'main' || p.role === 'radial') && p.tinfo && p.tinfo.move > 300 && (p.km || 0) > 2 && (p.km / (p.tinfo.move / 3600)) > (kind === 'лыжный' ? 16 : 11));
 }
 // Радиалка: форма (туда-обратно / кольцо / подход + кольцо) и км пути туда и обратного пути — их считает сервер (rinfo)
 const RFORM = { back: 'туда-обратно', loop: 'кольцо', lolli: 'подход + кольцо' };
@@ -993,12 +1018,19 @@ async function upload(files) {
 function pieceRow(p, maxDay) {
   return `<div class="pc${S.selPiece === p.id ? ' sel' : ''}" data-a="piece" data-id="${p.id}"><span class="nm">${esc(p.name)}</span><span class="num hint">${km(p.km || 0)} км</span>
     <span class="ctl"><span class="hint">день</span><input type="number" min="1" max="${maxDay + 30}" value="${p.day || ''}" data-c="pday" data-id="${p.id}" aria-label="День">
-    <select data-c="prole" data-id="${p.id}" aria-label="Что это"><option value="main"${p.role === 'main' ? ' selected' : ''}>основная нитка</option><option value="radial"${p.role === 'radial' ? ' selected' : ''}>радиальный выход</option><option value="skip"${p.role === 'skip' ? ' selected' : ''}>не использовать</option><option value="alt">запасной вариант</option><option value="exit">аварийный выход</option></select>
+    <select data-c="prole" data-id="${p.id}" aria-label="Что это"><option value="main"${p.role === 'main' ? ' selected' : ''}>основная нитка</option><option value="radial"${p.role === 'radial' ? ' selected' : ''}>радиальный выход</option><option value="ride"${p.role === 'ride' ? ' selected' : ''}>переезд на транспорте</option><option value="skip"${p.role === 'skip' ? ' selected' : ''}>не использовать</option><option value="alt">запасной вариант</option><option value="exit">аварийный выход</option></select>
+    ${p.role === 'ride' ? `<select data-c="prmode" data-id="${p.id}" aria-label="Чем ехали">${Object.entries(RIDE).map(([k, t]) => `<option value="${k}"${(p.ride || 'bus') === k ? ' selected' : ''}>${t}</option>`).join('')}</select>` : ''}
     <span class="sp" style="flex:1"></span><button class="icon-btn" data-a="pmove" data-id="${p.id}" data-d="-1" title="Раньше">${I.up}</button><button class="icon-btn" data-a="pmove" data-id="${p.id}" data-d="1" title="Позже">${I.down}</button></span>${radialCtl(p)}
     <span class="ctl pedit${p.edited ? ' has' : ''}"><button class="btn sm go only-sel" data-a="edopen" data-id="${p.id}">✎ Редактор трека</button>${p.undo ? `<button class="btn sm" data-a="pundo" data-id="${p.id}">↶ Отменить правку</button>` : ''}${p.edited ? `<button class="btn sm ghost" data-a="preset" data-id="${p.id}">Вернуть как было</button>` : ''}</span></div>`;
 }
 function stepDays() {
   const pr = P(); const M = daysModel(); const k = pr.meta.kcoef || 1;
+  const dayBlock_ = d => { const dt = dateOf(d.n);
+      if (!d.pieces.length) return `<div class="day rest"><header>День ${d.n}${dt ? ' · ' + dm(dt) : ''} <small>днёвка — трека нет</small></header></div>`;
+      const tt = dayTime(d.pieces);
+      const canRad = d.pieces.some(p => p.role === 'main');
+      return `<div class="day${d.n % 2 ? '' : ' even'}"><header>День ${d.n}${dt ? ` · ${dm(dt)}, ${wd(dt)}` : ''} <small class="num">≈ ${km(dayKm(d.pieces))} км</small>${tt ? `<span class="dtime num" title="Выход — приход по местному времени; ЧХВ — чистое ходовое время без остановок">${tt.start}–${tt.end} · ЧХВ ${hmDur(tt.move)}${tt.stops ? ` · ${tt.stops} ${plural(tt.stops, 'привал', 'привала', 'привалов')}` : ''}</span>` : ''}</header>${d.pieces.map(p => pieceRow(p, M.max)).join('')}${canRad ? `<div class="pc dayrow"><button class="btn sm ghost" data-a="dayrad" data-d="${d.n}" title="Склеить куски дня в один радиальный выход — от ночёвки и обратно">⇄ Весь день — радиалка</button></div>` : ''}</div>`; };
+  const fast = fastPieces();
   if (!pr.pieces.length) return `<h2>Дни</h2><p>Сначала загрузи трек.</p><div class="next"><button class="btn" data-a="step" data-step="tracks">← К трекам</button></div>`;
   const total = M.days.reduce((s, d) => s + dayKm(d.pieces), 0) + dayKm(M.loose);
   const single = !M.max && M.loose.length;
@@ -1011,6 +1043,8 @@ function stepDays() {
       ${pr.pieces.some(p => p.tinfo) ? `<label class="field"><span>Часовой пояс похода — для времени выхода и привалов</span><select data-c="tz">${Array.from({ length: 11 }, (_, i) => i + 2).map(h => `<option value="${h}"${(pr.meta.tz ?? browserTz()) === h ? ' selected' : ''}>UTC+${h} · ${TZ_NAMES[h]}</option>`).join('')}</select></label>` : ''}
     </div>
     ${stopsHint()}
+    ${fast.length ? `<div class="banner"><div><b>Похоже на переезд:</b> ${fast.map(p => `«${esc(p.name)}» — ${km(p.km / (p.tinfo.move / 3600), 0)} км/ч`).join(', ')}. Пешком так не ходят — видимо, трекер писал в транспорте. Переезд не входит в дни и километраж, на картах — серый пунктир с подписью.</div>
+      <div class="chips"><button class="btn sm go" data-a="mkride">${fast.length > 1 ? 'Отметить переездами' : 'Отметить переездом'}</button></div></div>` : ''}
     <div class="banner blue"><div><b>Нужно разделить кусок на два?</b> Например, один трек на два дня или радиалка, нарисованная вместе с основной ниткой.</div>
       <div class="chips"><button class="btn sm" data-a="cutmode">✂ Разрезать нитку на карте</button></div></div>
     ${(() => { const f = M.days.find(d => d.pieces.length); return f && f.n > 1 ? `<div class="banner"><div><b>Первые ${f.n - 1} ${plural(f.n - 1, 'день', 'дня', 'дней')} без треков.</b> Похоже, числа в названиях треков — это числа месяца, а не номера дней.</div>
@@ -1023,11 +1057,8 @@ function stepDays() {
       <div class="pc" style="cursor:default"><span class="ctl"><button class="btn sm" data-a="split-camps">Разрезать по ночёвкам</button><button class="btn sm" data-a="each-day">Каждый — свой день</button></span>
         <span class="ctl"><span class="hint">или это варианты:</span><button class="btn sm" data-a="mkvars" data-k="alt">Все — запасные</button><button class="btn sm" data-a="mkvars" data-k="exit">Все — аварийные</button></span></div></div>` : ''}
     ${single ? `<div class="day"><header>День 1 <small>${km(dayKm(M.loose))} км</small></header>${M.loose.map(p => pieceRow(p, 1)).join('')}</div>` : ''}
-    ${M.days.map(d => { const dt = dateOf(d.n);
-      if (!d.pieces.length) return `<div class="day rest"><header>День ${d.n}${dt ? ' · ' + dm(dt) : ''} <small>днёвка — трека нет</small></header></div>`;
-      const tt = dayTime(d.pieces);
-      const canRad = d.pieces.some(p => p.role === 'main');
-      return `<div class="day${d.n % 2 ? '' : ' even'}"><header>День ${d.n}${dt ? ` · ${dm(dt)}, ${wd(dt)}` : ''} <small class="num">≈ ${km(dayKm(d.pieces))} км</small>${tt ? `<span class="dtime num" title="Выход — приход по местному времени; ЧХВ — чистое ходовое время без остановок">${tt.start}–${tt.end} · ЧХВ ${hmDur(tt.move)}${tt.stops ? ` · ${tt.stops} ${plural(tt.stops, 'привал', 'привала', 'привалов')}` : ''}</span>` : ''}</header>${d.pieces.map(p => pieceRow(p, M.max)).join('')}${canRad ? `<div class="pc dayrow"><button class="btn sm ghost" data-a="dayrad" data-d="${d.n}" title="Склеить куски дня в один радиальный выход — от ночёвки и обратно">⇄ Весь день — радиалка</button></div>` : ''}</div>`; }).join('')}
+    ${M.days.map(d => dayBlock_(d) + rideRow(M, d)).join('')}
+    ${(() => { const loose = M.rides.filter(r => !r.shown); return loose.length ? `<div class="day ridebox"><header>Переезды <small>${loose.length} · в километраж не входят</small></header>${loose.map(p => pieceRow(p, M.max)).join('')}</div>` : ''; })()}
     ${varsBlock()}
     ${M.skipped.length ? `<details class="day skip"><summary style="list-style:none;cursor:pointer"><header>Не используются <small>${M.skipped.length} · нажми, чтобы показать</small></header></summary>${M.skipped.map(p => pieceRow(p, M.max)).join('')}</details>` : ''}
     <div class="next"><button class="btn" data-a="step" data-step="tracks">← Треки</button><button class="btn go" data-a="step" data-step="points">Дальше: точки →</button></div>`;
@@ -1605,6 +1636,7 @@ function drawPieces() {
   };
   const ps = P().pieces;
   ps.filter(p => p.role === 'skip').forEach(p => draw(p, { color: '#8A97A8', weight: 2, dashArray: '2 6', opacity: .7 }));
+  ps.filter(p => p.role === 'ride').forEach(p => draw(p, { color: '#5F5F5F', weight: 3, dashArray: '8 6' }));
   ps.filter(p => p.role === 'alt').forEach(p => draw(p, { color: '#1F6FD1', weight: 3.2, dashArray: '9 6' }));
   ps.filter(p => p.role === 'exit').forEach(p => { draw(p, { color: '#E2001A', weight: 3.2 }); L.polyline(p.pts.map(q => [q[0], q[1]]), { color: '#111827', weight: 3.2, dashArray: '7 7', interactive: false }).addTo(pieceLayer); });
   ps.filter(p => p.role === 'main' || p.role === 'radial').forEach(p => draw(p, { color: !p.day && ps.some(x => x.day) ? '#F68A1D' : ((p.day || 1) % 2 ? RED : VIOLET), weight: S.selPiece === p.id ? 6.5 : 4, dashArray: p.role === 'radial' && radShape(p) !== 'loop' ? '8 7' : null }));
@@ -1832,6 +1864,9 @@ A.gsplit = el => { S.gsplit = el.dataset.v; paintPanel(); };
 A.changelog = () => openChangelog();
 A.importas = el => { S.importAs = el.dataset.v; paintPanel(); };
 A.mkvars = el => { const ids = daysModel().loose.map(p => p.id); return varOp({ action: 'make', pieces: ids, kind: el.dataset.k }, 'Делаю варианты…'); };
+A.ride = async el => { try { await flush(); const r = await api('POST', `/api/projects/${S.pid}/ride`, { a: +el.dataset.d, mode: el.dataset.v }, false, 'Прокладываю переезд по дороге…'); S.proj = r.project; toast(r.msg); paintPanel(); drawPieces(); } catch (e) { toast(e.message, true); } };
+A.rideoff = async el => { try { await flush(); const r = await api('POST', `/api/projects/${S.pid}/ride`, { a: +el.dataset.d, mode: null }, false, 'Убираю переезд…'); S.proj = r.project; toast(r.msg); paintPanel(); drawPieces(); } catch (e) { toast(e.message, true); } };
+A.mkride = () => { const f = fastPieces(); f.forEach(p => { p.role = 'ride'; p.ride = 'bus'; p.day = null; }); dirty(); paintPanel(); drawPieces(); toast(`${f.length > 1 ? 'Отмечены переездами' : 'Отмечен переездом'} — чем ехали, поправь в списке «Переезды»`); };
 A.vkind = el => { const v = (P().variants || []).find(x => x.id === el.dataset.id); if (!v) return; v.kind = el.dataset.v; P().pieces.forEach(p => { if (p.var === v.id) p.role = v.kind; }); dirty(); paintPanel(); drawPieces(); };
 A.vshow = el => { const ll = P().pieces.filter(p => p.var === el.dataset.id).flatMap(p => p.pts.map(q => [q[0], q[1]])); if (ll.length && map) { if (isPhone() && mapSize() !== 'big') { S.mapTemp = 'big'; applyMapSize(); } map.fitBounds(L.latLngBounds(ll), { padding: [40, 40], maxZoom: 14 }); } };
 A.vunmake = el => varOp({ action: 'unmake', var: el.dataset.id });
@@ -1860,11 +1895,13 @@ const C = {
   async prole(el) {
     const p = pieceById(el.dataset.id);
     if (VAR_ROLE(el.value)) { await varOp({ action: 'make', pieces: [p.id], kind: el.value }, 'Делаю вариант…'); const c = $('#vars'); c && c.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
-    p.role = el.value; dirty(); paintPanel(); drawPieces();
+    p.role = el.value; if (p.role === 'ride') { p.ride = p.ride || 'bus'; p.day = null; } else delete p.ride;
+    dirty(); paintPanel(); drawPieces();
     if (p.role === 'radial' && !p.rinfo) {      // форму новой радиалки считает сервер — подтягиваем её
       try { await flush(); const d = await api('GET', `/api/projects/${S.pid}`, undefined, false, false); const q = d.project.pieces.find(x => x.id === p.id); if (q && q.rinfo) { p.rinfo = q.rinfo; paintPanel(); drawPieces(); } } catch (e) { /* покажем без подсказки */ }
     }
   },
+  prmode(el) { const p = pieceById(el.dataset.id); if (p) { p.ride = el.value; dirty(); paintPanel(); } },
   q(el) { S.q = el.value; const y = $('#panel').scrollTop; const list = $('#plist'); const tmp = document.createElement('div'); tmp.innerHTML = stepPoints(); list.replaceWith($('#plist', tmp)); $('#panel').scrollTop = y; },
   folder(el) { S.folder = el.value; paintPanel(); },
   ptype(el) { const q = pointById(el.dataset.id); if (el.value === '__new') return newType(q);

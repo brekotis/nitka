@@ -398,8 +398,13 @@ class Builder:
         for d in T.DAYS:                                   # соседние дни — серым
             if focus and d != focus:
                 for s in T.day_lines(d): ov.line(s, (140, 146, 154), 0.4, casing=(255, 255, 255), casing_mm=0.15)
-        for a, b, p, q in T.TRANSFERS:
-            if not focus or focus in (a, b): ov.line([p, q], GREY, 0.45, casing=(255, 255, 255), casing_mm=0.2, dash=(0.7, 0.8))
+        for a, b, p, q in T.TRANSFERS:      # переезд без трека — прямая; если переезд проложен (кусок «переезд»), рисуется он
+            if (not focus or focus in (a, b)) and not T.TRANSFER_RIDE.get((a, b)): ov.line([p, q], GREY, 0.45, casing=(255, 255, 255), casing_mm=0.2, dash=(0.7, 0.8))
+        self._vis_rides = []
+        for R in T.RIDES:
+            ins = [q for q in R['pts'] if v.inside(*q, pad=40)]
+            if len(ins) < 2: continue
+            ov.line(R['pts'], GREY, 0.55, casing=(255, 255, 255), casing_mm=0.25, dash=(1.6, 1.0)); self._vis_rides.append((R, ins))
         for d, p, q in T.GAPS:
             if not focus or focus == d: ov.line([p, q], GREY, 0.45, casing=(255, 255, 255), casing_mm=0.2, dash=(0.7, 0.8))
         vis_vars = []
@@ -479,6 +484,9 @@ class Builder:
             # на карте «З1» читается как «31» — пишем словом
             t = V['tag'] + (f" → {V['target']}" if V['kind'] == 'exit' and V['target'] else '')
             ov.label(*q, t, pt - 0.2, bold=True, color=(255, 255, 255), halo=None, bg=ALT_COL if V['kind'] == 'alt' else EXIT_INK, gap_mm=1.2, force=True, leader=True)
+        for R, ins in getattr(self, '_vis_rides', []):      # чем ехали и сколько — у середины видимой части переезда
+            q = ins[len(ins) // 2]
+            ov.label(*q, R['text'], pt - 0.3, bold=True, color=(255, 255, 255), halo=None, bg=GREY, gap_mm=1.2, force=not focus, leader=True)
         if pois == 'label':
             for o in pl:
                 col = o['color'] if o['sym'] in ('letter', 'water', 'plan', 'exit') else INK
@@ -521,7 +529,8 @@ class Builder:
         vv = [V for V, _ in getattr(self, '_vis_vars', [])] if view is not None else T.VARS
         if any(V['kind'] == 'alt' for V in vv): items.append((g_dash(ALT_COL, 0.5), 'запасной вариант: «зап. дня 3» — к какому дню'))
         if any(V['kind'] == 'exit' for V in vv): items.append((g_exit(), 'аварийный выход: «ав. дня 3» — с какого дня'))
-        if T.TRANSFERS or T.GAPS: items.append((g_dash(GREY, 0.45), 'переезд (без трека)'))
+        if T.RIDES: items.append((g_dash(GREY, 0.55), 'переезд: чем ехали, км по дороге'))
+        if T.GAPS or any(not T.TRANSFER_RIDE.get((a, b)) for a, b, _, _ in T.TRANSFERS): items.append((g_dash(GREY, 0.45), 'переезд (без трека)'))
         if T.CAMPS: items.append((g_sym('camp', size=3.6), 'ночёвка: №, дата' + ('' if numbers else ', высота')))
         items.append((lambda d, x, y: (g_sym('start', size=3.0)(d, x - mm(1.8), y), g_sym('finish', size=2.8)(d, x + mm(2.2), y)),
                       'старт' + (', выход после переезда' if T.TRANSFERS else '') + ' / финиш'))

@@ -286,8 +286,9 @@ def merge_client(stored, incoming):
         s = {k: v for k, v in s.items() if k not in ('shape', 'once')}
         if p.get('shape') in ('back', 'loop', 'lolli'): s['shape'] = p['shape']      # форма радиалки, выбранная вручную
         if isinstance(p.get('once'), bool): s['once'] = p['once']      # обратный путь этой радиалки: в одну сторону или нет (иначе — как во всём походе)
-        role = p.get('role') if p.get('role') in ('main', 'radial', 'skip', 'alt', 'exit') else 'main'
-        s.pop('var', None)
+        role = p.get('role') if p.get('role') in ('main', 'radial', 'skip', 'alt', 'exit', 'ride') else 'main'
+        s.pop('var', None); s.pop('ride', None)
+        if role == 'ride': s['ride'] = p.get('ride') if p.get('ride') in classify.RIDE else 'bus'      # переезд: чем ехали
         if role in classify.VAR_ROLES:      # кусок варианта: без дня, привязан к варианту
             day = None; s['var'] = str(p.get('var') or '')[:16]
         out.append(dict(s, name=str(p.get('name') or s['name'])[:120], day=day, role=role,
@@ -948,6 +949,34 @@ class H(BaseHTTPRequestHandler):
                 r = classify.day_radial(proj, day)
                 if r['ok']: self.save(pid, proj, why=f'день {day} — радиалка')
                 return self.send(200, dict(project=for_client(proj), **r))
+            if sub == 'ride' and m == 'POST':      # переезд между днями: чем ехали; линия — по автодороге (BRouter) или прямая; mode пустой — убрать
+                d = self.json()
+                try: day = int(d.get('a'))
+                except (TypeError, ValueError): raise Err(400, 'Не указан день.')
+                mode = d.get('mode') if d.get('mode') in classify.RIDE else None
+                try: T_ = model.Trip(proj)
+                except ValueError as e: raise Err(400, str(e))
+                tr = next((t for t in T_.TRANSFERS if t[0] == day), None)
+                if not tr: raise Err(400, f'После дня {day} нитка не прерывается — переезда нет.')
+                _, _, p_, q_ = tr; have = T_.TRANSFER_RIDE.get((tr[0], tr[1]))
+                old = next((x for x in proj['pieces'] if x.get('role') == 'ride' and have and len(x.get('pts', [])) > 1 and tuple(x['pts'][0][:2]) == have['pts'][0] and tuple(x['pts'][-1][:2]) == have['pts'][-1]), None)
+                if not mode:
+                    if old and old.get('src') == 'ride': proj['pieces'].remove(old)
+                    elif old: old['role'] = 'skip'; old.pop('ride', None)
+                    self.save(pid, proj, why=f'убран переезд после дня {day}')
+                    return self.send(200, dict(project=for_client(proj), ok=True, msg='Переезд убран — на картах снова прямая «без трека».'))
+                if old:
+                    old['ride'] = mode; self.save(pid, proj, why=f'переезд после дня {day}: {classify.RIDE[mode]}')
+                    return self.send(200, dict(project=for_client(proj), ok=True, msg=f'Переезд после дня {day}: {classify.RIDE[mode]}.'))
+                pts = trackfix.route_road(p_, q_) if mode in ('bus', 'car', 'other') and classify.dist(p_, q_) < 400000 else None
+                road = bool(pts and len(pts) > 1)
+                pts = [[round(x[0], 6), round(x[1], 6)] for x in pts] if road else [[round(p_[0], 6), round(p_[1], 6)], [round(q_[0], 6), round(q_[1], 6)]]
+                km_ = round(classify.length_km(pts), 2)
+                proj['pieces'].append(dict(id=classify.uid(), src='ride', name=f'переезд после дня {day}', pts=pts, day=None, role='ride', ride=mode,
+                                           order=max([x.get('order', 0) for x in proj['pieces']] + [0]) + 1, km=km_))
+                self.save(pid, proj, why=f'переезд после дня {day}: {classify.RIDE[mode]}')
+                return self.send(200, dict(project=for_client(proj), ok=True, road=road,
+                                           msg=f'Переезд после дня {day}: {classify.RIDE[mode]}, {km_:.0f} км ' + ('по дороге' if road else 'по прямой' + (' — дорогу не нашёл' if mode in ('bus', 'car', 'other') else '')) + '. В километраж не входит.'))
             if sub == 'check' and m == 'GET':      # что не так с треком: выбросы, разрывы
                 return self.send(200, dict(items=trackfix.check(proj)))
             if sub == 'track-edit' and m == 'POST':      # вырезать выброс, перерисовать участок, отменить, вернуть как было; из редактора — кусок целиком

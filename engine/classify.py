@@ -100,6 +100,8 @@ def piece_hint(name, year):
 def is_radial_name(name): return bool(re.search(r'рад(иал|\.|\b)', (name or '').lower()))
 # Варианты маршрута: запасной (alt) и аварийный выход (exit) — отдельные треки, в дни и километраж не входят
 VAR_ROLES = ('alt', 'exit')
+# Переезд (role='ride'): кусок, который проехали, а не прошли, — в дни и километраж не входит, на картах серым пунктиром
+RIDE = {'bus': 'автобус', 'car': 'машина', 'train': 'поезд', 'boat': 'катер', 'lift': 'канатная дорога', 'other': 'транспорт'}
 def variant_kind(name):
     n = (name or '').lower()
     if re.search(r'аварийн|авар\.|эвакуац|(^|[^а-яё])сход($|[^а-яё])|аварийк', n): return 'exit'

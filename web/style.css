@@ -830,3 +830,11 @@ table.sum tr.subt td:first-child { padding-left: 18px; }
 .plk.camp.ghost svg { opacity: .55; }
 svg.plprof .pc_.g { stroke: #459BD6; stroke-dasharray: 2 4; }
 @media (max-width: 520px) { .pldays2 > div { grid-template-columns: 46px minmax(20px, 1fr) auto; } .pldays2 em { grid-column: 3; } .pldays2 span { grid-column: 1 / -1; grid-row: 2; color: var(--muted); } }
+
+/* переезды на шаге «Дни» */
+.ride { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: -4px 8px 0; padding: 8px 12px; border: 1.5px dashed #8A97A8; border-radius: 10px; background: #F6F8FA; font-size: 14px; }
+.ride b { font: 800 16px var(--head); color: #4A5563; }
+.ride .ctl { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ride .hint { flex-basis: 100%; }
+.ride.ask { border-color: var(--sun); background: var(--sun-l, #FFF2CC); }
+.day.ridebox > header { background: #5F5F5F; }
