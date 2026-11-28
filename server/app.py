@@ -322,7 +322,7 @@ def merge_client(stored, incoming):
     if im.get('elev') in ('auto', 'dem', 'track'): meta['elev'] = im['elev']
     sheets = dict(stored.get('sheets', {}))
     for k, v in (incoming.get('sheets') or {}).items():
-        if k in ('region', 'overview', 'work', 'days', 'profile', 'photos', 'logo', 'times'): sheets[k] = bool(v)
+        if k in ('region', 'overview', 'work', 'glue', 'days', 'profile', 'photos', 'logo', 'times'): sheets[k] = bool(v)
         elif k == 'work_scale' and v in (50000, 100000, 200000): sheets[k] = v
         elif k == 'scheme' and v in ('auto', 'sheet', 'overview', 'none'): sheets[k] = v
         elif k == 'base' and v in ('gsh', 'otm'): sheets[k] = v
@@ -437,6 +437,7 @@ def build_status(pid):
     if st.get('finished'): st['expires'] = st['finished'] + KEEP_DAYS * 86400
     st['keep_days'] = KEEP_DAYS
     st['docx'] = st.get('state') == 'done' and os.path.exists(os.path.join(render_dir(pid), 'grafik_dvizheniya.docx'))
+    st['glue_pdf'] = st.get('state') == 'done' and bool(st.get('glue_pdf')) and os.path.exists(os.path.join(render_dir(pid), 'skleyka.pdf'))
     return st
 
 def janitor():
@@ -1019,7 +1020,7 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, dict(ok=True, build=build_status(pid)))
             if sub == 'status' and m == 'GET': return self.send(200, build_status(pid))
             if sub == 'sheet-counts' and m == 'GET':      # сколько рабочих листов даст каждый масштаб — для кнопок на шаге «Карты»
-                try: return self.send(200, dict(counts=sheets_mod.work_counts(model.Trip(proj))))
+                try: T_ = model.Trip(proj); return self.send(200, dict(counts=sheets_mod.work_counts(T_), glue=sheets_mod.glue_counts(T_)))
                 except ValueError: return self.send(200, dict(counts={}))
             if sub == 'zip' and m == 'GET': return self.zip(pid, proj, q.get('fmt') or 'png')
         raise Err(404, 'Нет такого адреса.')
@@ -1111,7 +1112,7 @@ class H(BaseHTTPRequestHandler):
         h = {}
         if q.get('dl'):
             title = re.sub(r'[\\/:*?"<>|]+', ' ', proj['meta'].get('title') or 'Поход').strip()
-            nice = f'{title} — карты.pdf' if name == 'karty.pdf' else f'{title} — график движения.docx' if name == 'grafik_dvizheniya.docx' else f'{title} — {name}'
+            nice = f'{title} — карты.pdf' if name == 'karty.pdf' else f'{title} — карта для склейки.pdf' if name == 'skleyka.pdf' else f'{title} — график движения.docx' if name == 'grafik_dvizheniya.docx' else f'{title} — {name}'
             h['Content-Disposition'] = "attachment; filename*=UTF-8''" + urllib.parse.quote(nice)
         with open(p, 'rb') as f: data = f.read()
         self.send(200, data, mimetypes.guess_type(name)[0] or 'application/octet-stream', headers=h, cache='private, max-age=31536000' if q.get('v') else 'no-cache')
@@ -1130,6 +1131,7 @@ class H(BaseHTTPRequestHandler):
                     b = io.BytesIO(); Image.open(src).convert('RGB').save(b, 'JPEG', quality=93, subsampling=0, dpi=(300, 300)); z.writestr(s['file'][:-4] + '.jpg', b.getvalue())
                 else: z.write(src, s['file'])
             if os.path.exists(os.path.join(d, 'karty.pdf')): z.write(os.path.join(d, 'karty.pdf'), 'Все карты.pdf')
+            if os.path.exists(os.path.join(d, 'skleyka.pdf')) and any(x['id'].startswith('glue-') for x in ok): z.write(os.path.join(d, 'skleyka.pdf'), 'Карта для склейки (печатать в 100 %).pdf')
             if os.path.exists(os.path.join(d, 'grafik_dvizheniya.docx')): z.write(os.path.join(d, 'grafik_dvizheniya.docx'), 'График движения.docx')
         title = re.sub(r'[\\/:*?"<>|]+', ' ', proj['meta'].get('title') or 'Поход').strip()
         self.send(200, buf.getvalue(), 'application/zip', headers={'Content-Disposition': "attachment; filename*=UTF-8''" + urllib.parse.quote(f'{title} — карты ({fmt}).zip')})

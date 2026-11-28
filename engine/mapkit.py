@@ -112,12 +112,13 @@ def _rgb(im):
 
 class View:
     """Карта: центр, масштаб 1:scale, размер поля в см. px — координаты в пикселях поля при DPI."""
-    def __init__(self, center, scale, w_cm, h_cm):
+    def __init__(self, center, scale, w_cm, h_cm, ref_lat=None):
         self.lat0, self.lon0 = center
         self.scale = scale
         self.W = int(round(w_cm / 2.54 * DPI)); self.H = int(round(h_cm / 2.54 * DPI))
         g = scale * 0.0254 / DPI
-        self.res = g / math.cos(math.radians(self.lat0))
+        # ref_lat — общая широта масштаба для листов одной сетки (склейка): тогда их края сходятся точно
+        self.res = g / math.cos(math.radians(self.lat0 if ref_lat is None else ref_lat))
         self.xc, self.yc = merc(self.lat0, self.lon0)
         self.xmin = self.xc - self.W / 2 * self.res
         self.ymax = self.yc + self.H / 2 * self.res

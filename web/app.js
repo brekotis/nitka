@@ -1293,17 +1293,20 @@ function newType(q) {
 
 // ---------------------------------------------------------------- шаг 4: карты
 const SHEET_OPTS = [['region', 'Район похода', 'мелкая карта: где это вообще'], ['overview', 'Обзорная карта', 'вся нитка, ночёвки, перевалы по номерам'], ['profile', 'Высотный профиль маршрута', 'все дни на одном графике'],
-  ['work', 'Рабочая карта', 'листы по ходу маршрута с сеткой'], ['days', 'Карты дней с профилем', 'по листу на каждый ходовой день']];
+  ['work', 'Рабочая карта', 'листы по ходу маршрута с сеткой'],
+  ['glue', 'Рабочая карта для склейки', 'в маршрутную книжку: только карта во весь лист A4, листы ровной сеткой с перехлёстом 1 см — распечатать в 100 % и склеить по пунктиру', false],
+  ['days', 'Карты дней с профилем', 'по листу на каждый ходовой день']];
 // Сколько рабочих листов даст каждый масштаб: спрашиваем сервер, когда меняется нитка (дни, роли, формы радиалок)
 function workCounts() {
   const pr = P(); const key = S.pid + '|' + pr.pieces.map(p => [p.id, p.day, p.role, p.shape || ''].join(':')).join(',');
   if (S.wcKey !== key) {
     S.wcKey = key;
     flush().then(() => api('GET', `/api/projects/${S.pid}/sheet-counts`, undefined, false, false))
-      .then(d => { if (S.wcKey === key) { S.wc = d.counts || {}; if (S.step === 'maps') paintPanel(); } }).catch(() => { /* без чисел */ });
+      .then(d => { if (S.wcKey === key) { S.wc = d.counts || {}; S.gc = d.glue || {}; if (S.step === 'maps') paintPanel(); } }).catch(() => { /* без чисел */ });
   }
   return S.wcKey === key ? (S.wc || {}) : {};
 }
+const glueCount = sh => { workCounts(); return (S.gc || {})[sh.work_scale || 100000] || 0; };
 const nSheets = n => `${n} ${plural(n, 'лист', 'листа', 'листов')}`;
 function workScaleField(sh) {
   const cur = sh.work_scale || 100000, wc = workCounts(), n = wc[cur];
@@ -1326,7 +1329,7 @@ function stepMaps() {
   return `<div class="build"><section class="panel">
       <h2>Карты</h2><p>Что собрать и как подписать. Всё рисуется в 300 dpi — для печати в масштабе 100 %.</p>
       <label class="field"><span>Район — для заголовков карт</span><input type="text" data-c="area" value="${esc(pr.meta.area || '')}" maxlength="80" placeholder="например: Сванетия, Центральный Кавказ"></label>
-      <div class="sec"><h3>Листы</h3>${SHEET_OPTS.map(([id, t, s]) => `<label class="switch"><input type="checkbox" data-c="sheet" data-f="${id}" ${sh[id] !== false ? 'checked' : ''}><span><b>${t}</b><div class="hint">${s}</div></span></label>`).join('')}</div>
+      <div class="sec"><h3>Листы</h3>${SHEET_OPTS.map(([id, t, s, dflt]) => `<label class="switch"><input type="checkbox" data-c="sheet" data-f="${id}" ${(dflt === false ? sh[id] === true : sh[id] !== false) ? 'checked' : ''}><span><b>${t}</b>${id === 'glue' && glueCount(sh) ? ` <small class="hint">${nSheets(glueCount(sh))} A4</small>` : ''}<div class="hint">${s}</div></span></label>`).join('')}</div>
       ${workScaleField(sh)}
       <div class="field"><span>Это план или отчёт</span><div class="chips">${[['plan', 'План похода'], ['report', 'Отчёт о походе']].map(([v, t]) => `<button class="chip${(isPlan() ? 'plan' : 'report') === v ? ' on' : ''}" data-a="pmode" data-v="${v}">${t}</button>`).join('')}</div>
         <div class="hint">${isPlan() ? 'На картах: «нитка — планируемый маршрут», сводка — «график движения (план)».' : 'На картах: «нитка — трек группы».'}${pr.meta.mode ? '' : ' Выбрано по дате похода.'}</div></div>
@@ -1340,7 +1343,7 @@ function stepMaps() {
     <section class="out">
       <h2 class="out-title">${running ? 'Собираю…' : (ok.length ? 'Готовые листы' : 'Сборка')}</h2>
       <div class="out-acts">${ok.length && !running ? `<a class="btn go big" href="/api/projects/${S.pid}/zip?fmt=png" download>${I.dl}Скачать всё архивом</a>
-          <a class="btn sm" href="/api/projects/${S.pid}/zip?fmt=jpg" download title="То же, но в JPG — файлы легче">Архив в JPG</a><a class="btn sm" href="/files/${S.pid}/karty.pdf?dl=1" title="Все листы одним PDF">PDF</a>${b.docx ? `<a class="btn sm" href="/files/${S.pid}/grafik_dvizheniya.docx?dl=1" title="Таблица по дням для отчёта или заявки — Word">График движения</a>` : ''}<span class="sp"></span>
+          <a class="btn sm" href="/api/projects/${S.pid}/zip?fmt=jpg" download title="То же, но в JPG — файлы легче">Архив в JPG</a><a class="btn sm" href="/files/${S.pid}/karty.pdf?dl=1" title="Все листы одним PDF">PDF</a>${b.glue_pdf ? `<a class="btn sm" href="/files/${S.pid}/skleyka.pdf?dl=1" title="Только листы для склейки — печатать в масштабе 100 %, без «вписать в страницу»">PDF для склейки</a>` : ''}${b.docx ? `<a class="btn sm" href="/files/${S.pid}/grafik_dvizheniya.docx?dl=1" title="Таблица по дням для отчёта или заявки — Word">График движения</a>` : ''}<span class="sp"></span>
           <button class="btn" data-a="build" ${!hasTrack ? 'disabled' : ''}>Пересобрать</button>`
         : `<button class="btn go big" data-a="build" ${running || !hasTrack ? 'disabled' : ''}>${running ? 'Собираю…' : 'Собрать карты'}</button>`}
         <button class="btn sm only-m" data-a="tosettings">Настройки листов ↓</button></div>
@@ -1875,7 +1878,7 @@ const C = {
   bkind(el) { const b = P().bands.find(x => x.id === el.dataset.id); b.kind = el.value; if (b.kind === 'custom' && !b.color) b.color = BCOLS[0]; dirty(); paintPanel(); drawBands(); },
   btitle(el, final) { const b = P().bands.find(x => x.id === el.dataset.id); b.title = el.value; dirty(); if (final) { paintPanel(); drawBands(); } },
   area(el) { P().meta.area = el.value; dirty(); },
-  sheet(el) { P().sheets[el.dataset.f] = el.checked; dirty(); },
+  sheet(el) { P().sheets[el.dataset.f] = el.checked; dirty(); if (el.dataset.f === 'glue') paintPanel(); },
 };
 document.addEventListener('click', e => {
   const b = e.target.closest('button, .btn, .chip'); if (b) { lastBtn = b; lastBtnAt = Date.now(); }

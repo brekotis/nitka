@@ -68,6 +68,32 @@ def work_counts(T):
     la0, la1, lo0, lo1 = bbox(T.all_pts())
     KX = 111.32 * math.cos(math.radians((la0 + la1) / 2)); KY = 111.13
     return {sc: len(work_chunks(T, sc, KX, KY)) for sc in WORK_SCALES}
+GLUE_FIELD = (19.0, 27.7)      # поле листа для склейки, см: A4 без полей принтера по 1 см
+GLUE_OV = 1.0                  # перехлёст соседних листов, см
+
+def glue_grid(ALL, sc):
+    """Листы для склейки в одно полотно (в маршрутную книжку): ровная сетка рядов и колонок в общей проекции, только клетки,
+    по которым идёт нитка. ([(ряд, колонка, центр)], (ширина, высота поля в см), широта масштаба)."""
+    la0, la1, lo0, lo1 = bbox(ALL); ref = (la0 + la1) / 2
+    cm = sc / 100.0 / math.cos(math.radians(ref))                 # метров проекции в 1 см листа
+    x0, y0 = mk.merc(la0, lo0); x1, y1 = mk.merc(la1, lo1); pts = [mk.merc(*p) for p in ALL]
+    best = None; ov = GLUE_OV * cm; pad = 0.8 * cm
+    for FW, FH in (GLUE_FIELD, GLUE_FIELD[::-1]):                 # книжный лист или альбомный — где листов меньше
+        sx, sy = (FW - GLUE_OV) * cm, (FH - GLUE_OV) * cm
+        nx = max(1, math.ceil((x1 - x0 + 2 * pad - ov) / sx)); ny = max(1, math.ceil((y1 - y0 + 2 * pad - ov) / sy))
+        gx = (x0 + x1) / 2 - (nx * sx + ov) / 2; gy = (y0 + y1) / 2 + (ny * sy + ov) / 2      # левый верхний угол сетки
+        used = set()
+        for x, y in pts:      # точка — в той клетке, в чьей середине лежит: полоса перехлёста листа не требует
+            used.add((min(ny - 1, max(0, int((gy - ov / 2 - y) // sy))), min(nx - 1, max(0, int((x - gx - ov / 2) // sx)))))
+        if best is None or len(used) < len(best[0]): best = (used, FW, FH, sx, sy, gx, gy)
+    used, FW, FH, sx, sy, gx, gy = best
+    r0 = min(r for r, _ in used); c0 = min(c for _, c in used)
+    cells = [(r - r0 + 1, c - c0 + 1, mk.unmerc(gx + c * sx + FW * cm / 2, gy - r * sy - FH * cm / 2)) for r, c in sorted(used)]
+    return cells, (FW, FH), ref
+
+def glue_counts(T):
+    """Сколько листов A4 выйдет у карты для склейки в каждом масштабе."""
+    return {sc: len(glue_grid(T.all_pts(), sc)[0]) for sc in WORK_SCALES}
 def per_cm(sc): return f'в 1 сантиметре {sc // 100} м' if sc < 100000 else f'в 1 сантиметре {sc / 100000:g} км'.replace('.', ',')
 
 
@@ -158,6 +184,11 @@ class Builder:
         if o.get('work', True):
             n = len(self.chunks())
             for k in range(1, n + 1): P.append(dict(id=f'work-{k}', title=f'Рабочая карта, лист {k} из {n}', file=f'03_rabochaya_list_{k}.png'))
+        if o.get('glue'):
+            cells = self.glue_cells()[0]
+            if len(cells) > 1: P.append(dict(id='glue-0', title='Склейка · схема сборки', file='04_skleyka_shema.png'))
+            for k, (r, c, _) in enumerate(cells, 1):
+                P.append(dict(id=f'glue-{k}', title=f'Для склейки · лист {r}-{c}' if len(cells) > 1 else 'Для склейки · один лист', file=f'04_skleyka_{r}-{c}.png', glue=True))
         if o.get('days', True):
             for d in T.DAYS:
                 dt = T.date(d)
@@ -170,6 +201,8 @@ class Builder:
         if sid == 'scheme': return self.scheme()
         if sid == 'profile': return self.full_profile()
         if sid.startswith('work-'): return self.sheet(int(sid[5:]))
+        if sid == 'glue-0': return self.glue_scheme()
+        if sid.startswith('glue-'): return self.glue(int(sid[5:]))
         if sid.startswith('day-'): return self.day(int(sid[4:]))
         raise KeyError(sid)
 
@@ -607,6 +640,83 @@ class Builder:
         extra = [(g_dash((40, 40, 40), 0.3), 'граница соседнего листа')] if len(views) > 1 else []
         self.put_legend(sh, sh.frame_box[0], y + mm(1.5), self.legend_items(extra, photos=self.o.get('photos', True), view=v), 3)
         return self._done(sh, f'work-{k}')
+
+    # --------------------------------------------------------------------------- рабочая карта для склейки
+    GLUE_OV = GLUE_OV
+
+    def glue_cells(self):
+        if not hasattr(self, '_glue'): self._glue = glue_grid(self.ALL, self.work_field()[0])
+        return self._glue
+
+    def glue(self, k):
+        """Лист для склейки: только карта во всё поле. Правая и нижняя полосы в 1 см — перехлёст: соседний лист клеится
+        поверх них до пунктира (подсказка написана на самой полосе и после склейки уходит под соседа)."""
+        T = self.T; cells, (FW, FH), ref = self.glue_cells(); r, c, center = cells[k - 1]; sc = self.work_field()[0]
+        v = View(center, sc, FW, FH, ref_lat=ref)
+        base, st = self.basemap(v, sc)
+        ov = Overlay(v)
+        self.draw_route(ov, camp_heights=True, photos=False)
+        img = Image.alpha_composite(base.convert('RGBA'), ov.render()).convert('RGB'); d = ImageDraw.Draw(img)
+        o = int(round(self.GLUE_OV / 2.54 * mk.DPI)); have = {(a, b) for a, b, _ in cells}; W, H = img.size
+        on, off = int(mm(3)), int(mm(2)); wd = max(2, int(mm(0.3))); f = font(6.0, True, cond=True)
+        def dashed(a, b, vert):
+            t = 0; L = (b[1] - a[1]) if vert else (b[0] - a[0])
+            while t < L:
+                e = min(t + on, L)
+                p, q = ((a[0], a[1] + t), (a[0], a[1] + e)) if vert else ((a[0] + t, a[1]), (a[0] + e, a[1]))
+                d.line([p, q], fill=(255, 255, 255), width=wd * 3); d.line([p, q], fill=(20, 20, 20), width=wd); t += on + off
+        if (r, c + 1) in have:
+            dashed((W - o, 0), (W - o, H), True)
+            for yy in (H * 0.25, H * 0.75): mk.rot_text(img, f'сюда — лист {r}-{c + 1}', f, (W - o / 2, yy), 90)
+        if (r + 1, c) in have:
+            dashed((0, H - o), (W, H - o), False); d = ImageDraw.Draw(img)
+            for xx in (W * 0.25, W * 0.75): d.text((xx, H - o / 2), f'сюда — лист {r + 1}-{c}', font=f, fill=INK, anchor='mm', stroke_width=int(mm(0.3)), stroke_fill=(255, 255, 255))
+        d = ImageDraw.Draw(img)
+        d.rectangle((0, 0, W - 1, H - 1), outline=(60, 60, 60), width=max(1, int(mm(0.15))))
+        if len(cells) > 1:      # метка листа — в левом верхнем углу, чтобы не перепутать при сборке
+            t = f'{r}-{c}'; fb = font(8.0, True, cond=True); tw = d.textlength(t, font=fb) + mm(2.4)
+            d.rectangle((0, 0, tw, mm(4.4)), fill=(19, 60, 106)); d.text((tw / 2, mm(2.2)), t, font=fb, fill=(255, 255, 255), anchor='mm')
+        if k == 1:              # масштаб — один раз, на первом листе
+            km_, tick = BAR[sc]; ppk = 1000 / (sc * 0.0254 / mk.DPI); L = km_ * ppk
+            x = mm(3); y = H - (o if (r + 1, c) in have else 0) - mm(8.5); n = int(round(km_ / tick)); fs = font(6.0, cond=True)
+            d.rounded_rectangle((x - mm(1.5), y - mm(4.2), x + L + mm(9), y + mm(6.2)), radius=int(mm(1)), fill=(255, 255, 255), outline=(60, 60, 60), width=max(1, int(mm(0.15))))
+            for i in range(n):
+                d.rectangle((x + i * tick * ppk, y, x + (i + 1) * tick * ppk, y + mm(1.2)), fill=INK if i % 2 == 0 else (255, 255, 255), outline=INK, width=max(1, int(mm(0.15))))
+            for i in (0, n): d.text((x + i * tick * ppk, y - mm(0.4)), f'{i * tick:g}'.replace('.', ','), font=fs, fill=INK, anchor='md')
+            d.text((x + L + mm(1.2), y + mm(0.6)), 'км', font=fs, fill=INK, anchor='lm')
+            d.text((x, y + mm(2.2)), 'Масштаб ' + scale_txt(sc), font=font(6.4, True, cond=True), fill=INK, anchor='la')
+        p = self._file(f'glue-{k}'); img.save(p, dpi=(mk.DPI, mk.DPI), optimize=True)
+        return dict(file=p, w_cm=FW, h_cm=FH, note='печатать в 100 % · ' + ('клеить по пунктиру' if len(cells) > 1 else scale_txt(sc))
+                    + (' · часть основы не загрузилась — пересобери лист' if getattr(v, 'holes', 0) else ''))
+
+    def glue_scheme(self):
+        """Схема сборки: нитка и клетки листов с метками «ряд-колонка»."""
+        T = self.T; cells, (FW, FH), ref = self.glue_cells(); wsc = self.work_field()[0]
+        views = [(r, c, View(ct, wsc, FW, FH, ref_lat=ref)) for r, c, ct in cells]
+        bb = [v.bounds() for _, _, v in views]
+        la0, la1 = min(b[0] for b in bb), max(b[1] for b in bb); lo0, lo1 = min(b[2] for b in bb), max(b[3] for b in bb)
+        sc, land, FW2, FH2, PW, center = self.fit_box(la0, la1, lo0, lo1, {})
+        v = View(center, sc, FW2, FH2)
+        base, st = self.basemap(v, sc)
+        base = Image.blend(base, Image.new('RGB', base.size, (255, 255, 255)), 0.3)
+        ov = Overlay(v); s = ov.s; col = (19, 60, 106)
+        for d_ in T.DAYS:
+            for ln in T.day_lines(d_): ov.line(ln, DAY_COLORS[0], 0.55, casing=(255, 255, 255), casing_mm=0.2)
+        for r, c, sv in views:
+            a0, a1, b0, b1 = sv.bounds()
+            ov.line([(a1, b0), (a1, b1), (a0, b1), (a0, b0), (a1, b0)], col, 0.4)
+            x, y = ov.P(a1, b0); t = f'{r}-{c}'; fb = font(9.5, True, cond=True, scale=s); tw = ov.d.textlength(t, font=fb) + mm(2.6, s)
+            ov.d.rectangle((x, y, x + tw, y + mm(5.4, s)), fill=col); ov._ctext(x + tw / 2, y + mm(2.7, s), t, fb, (255, 255, 255))
+        n = len(cells)
+        sub = f'{n} {plural(n, "лист", "листа", "листов")} A4 {scale_txt(wsc)} · соседние листы перекрываются на 1 см · {T.period()}'
+        sh = Sheet(v, base, ov.render(), ' · '.join(x for x in ['Рабочая карта для склейки — схема сборки', self.area] if x), sub, PW, FH2 + 12, top_cm=1.5)
+        y = self.foot(sh, sc, st['src'])
+        f = font(6.2, cond=True); x = sh.frame_box[0]
+        for i, t in enumerate(['Листы печатать в масштабе 100 % (без «вписать в страницу»). Метка в углу листа — «ряд-колонка».',
+                               'У листа правая и нижняя полосы шириной 1 см до пунктира — перехлёст: у соседнего листа обрежь белое поле и наклей его поверх полосы, край к пунктиру.']):
+            sh.d.text((x, y + mm(2) + i * mm(3.2)), t, font=f, fill=INK, anchor='la')
+        p = self._file('glue-0'); sh.save(p)
+        return dict(file=p, w_cm=sh.size_cm[0], h_cm=sh.size_cm[1], note=f'масштаб {scale_txt(sc)}')
 
     # --------------------------------------------------------------------------- обзорная
     def overview_plan(self):

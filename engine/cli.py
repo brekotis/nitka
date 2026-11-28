@@ -19,12 +19,12 @@ def previews(png):
         t = im.copy(); t.thumbnail((w, w * 3), Image.LANCZOS); t.save(png[:-4] + suffix, 'JPEG', quality=q, optimize=True)
     return im.size
 
-def make_pdf(out, sheets, title):
+def make_pdf(out, sheets, title, name='karty.pdf', what='карты'):
     from reportlab.pdfgen import canvas
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.utils import ImageReader
-    path = os.path.join(out, 'karty.pdf')
-    c = canvas.Canvas(path, pagesize=A4); c.setTitle(f'{title} — карты'); c.setAuthor('')
+    path = os.path.join(out, name)
+    c = canvas.Canvas(path, pagesize=A4); c.setTitle(f'{title} — {what}'); c.setAuthor('')
     n = 0
     for i, s in enumerate(sheets):
         f = os.path.join(out, s['file'])
@@ -88,6 +88,13 @@ def build(proj_path, out, only=None):
         status['stage'] = 'Собираю общий PDF'; _write(st_path, status)
         try: status['pdf'] = bool(make_pdf(out, ok, proj.get('meta', {}).get('title') or 'Поход'))
         except Exception: traceback.print_exc(); status['pdf'] = False
+        # листы для склейки — ещё и отдельным PDF: его печатают целиком в 100 %
+        gl = [s for s in ok if s['id'].startswith('glue-')]
+        try: status['glue_pdf'] = bool(gl and make_pdf(out, gl, proj.get('meta', {}).get('title') or 'Поход', 'skleyka.pdf', 'рабочая карта для склейки'))
+        except Exception: traceback.print_exc(); status['glue_pdf'] = False
+        if not gl:
+            try: os.remove(os.path.join(out, 'skleyka.pdf'))
+            except OSError: pass
         _write(os.path.join(out, 'sheets.json'), status['sheets'])
         status.update(state='done' if ok else 'error', stage='Готово', finished=time.time(), error=None if ok else 'Ни один лист не собрался')
     except Exception as e:
