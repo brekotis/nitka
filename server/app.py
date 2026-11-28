@@ -893,6 +893,12 @@ class H(BaseHTTPRequestHandler):
                     for p in proj['pieces']:
                         if p.get('var') == a: p['role'] = 'main'; p.pop('var', None)
                     msg = 'Куски вернулись в нитку без дня'
+                elif act == 'name':      # название по карте: «откуда → через → куда»
+                    v = next((x for x in proj.get('variants', []) if x['id'] == str(d.get('var') or '')), None)
+                    if not v: raise Err(400, 'Нет такого варианта.')
+                    r = suggest.variant_name(proj, v['id'])
+                    if not r['ok']: return self.send(200, dict(project=for_client(proj), msg=r['msg'], ok=False))
+                    v['title'] = r['title']; msg = f"Название: {r['title']}"
                 else: raise Err(400, 'Неизвестное действие.')
                 used = {p.get('var') for p in proj['pieces'] if p.get('role') in classify.VAR_ROLES}
                 proj['variants'] = [v for v in proj.get('variants', []) if v['id'] in used]
