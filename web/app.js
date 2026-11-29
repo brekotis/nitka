@@ -935,7 +935,9 @@ function paintEditor(fit) {
 }
 function paintPanel(top) {
   const el = $('#panel'); if (!el) return;
+  // прокрутку запоминаем везде, где она бывает: сама панель, настройки и готовые листы на шаге «Карты», страница целиком (телефон)
   const y = el.scrollTop; const out = $('.out'); const y2 = out ? out.scrollTop : 0;
+  const inner = $('.build > .panel', el), y3 = inner ? inner.scrollTop : 0, yw = window.scrollY;
   const own = S.role === 'view' || S.hist || S.planner;      // страница просмотра, журнал или планировщик — вместо шага
   const view = S.role === 'view' ? 'viewer' : S.planner && PLN ? 'planner' : S.hist ? 'history' : S.step;
   // тот же экран, просто нажали кнопку — без анимации появления: она только для смены шага
@@ -943,7 +945,10 @@ function paintPanel(top) {
   el.style.cssText = S.step === 'maps' && !own ? 'overflow:hidden;min-height:0;display:block;height:100%' : '';
   el.innerHTML = S.role === 'view' ? viewerPanel() : S.planner && PLN ? PLN.panel() : S.hist ? historyPanel() : ({ tracks: stepTracks, days: stepDays, points: stepPoints, maps: stepMaps })[S.step]();
   el.dataset.view = view;
-  if (!top) { el.scrollTop = y; const o = $('.out'); if (o) o.scrollTop = y2; } else el.scrollTop = 0;
+  // у панели плавная прокрутка (для переходов к нужной строке), а место после перерисовки возвращаем сразу — иначе панель
+  // прыгает вверх и едет обратно
+  const put = (n, v) => { if (n) n.scrollTo({ top: v, behavior: 'instant' }); };
+  if (!top) { put(el, y); put($('.out'), y2); put($('.build > .panel', el), y3); if (window.scrollY !== yw) window.scrollTo({ top: yw, behavior: 'instant' }); } else put(el, 0);
   if (S.step === 'tracks') bindDrop();
   markSteps();
   setTimeout(updMore, 320);
@@ -1988,7 +1993,7 @@ const C = {
     }
   },
   prmode(el) { const p = pieceById(el.dataset.id); if (p) { p.ride = el.value; dirty(); paintPanel(); } },
-  q(el) { S.q = el.value; const y = $('#panel').scrollTop; const list = $('#plist'); const tmp = document.createElement('div'); tmp.innerHTML = stepPoints(); list.replaceWith($('#plist', tmp)); $('#panel').scrollTop = y; },
+  q(el) { S.q = el.value; const y = $('#panel').scrollTop; const list = $('#plist'); const tmp = document.createElement('div'); tmp.innerHTML = stepPoints(); list.replaceWith($('#plist', tmp)); $('#panel').scrollTo({ top: y, behavior: 'instant' }); },
   folder(el) { S.folder = el.value; paintPanel(); },
   ptype(el) { const q = pointById(el.dataset.id); if (el.value === '__new') return newType(q);
     q.type = el.value; delete q.guess; if (q.type === 'camp' && q.on_profile === undefined) q.on_profile = true; if (S.obj.includes(q.type) || q.type === 'camp') q.on_profile = true;
