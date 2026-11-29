@@ -327,6 +327,7 @@ def merge_client(stored, incoming):
         elif k == 'work_scale' and v in (50000, 100000, 200000): sheets[k] = v
         elif k == 'scheme' and v in ('auto', 'sheet', 'overview', 'none'): sheets[k] = v
         elif k == 'labels' and v in ('normal', 'small'): sheets[k] = v
+        elif k == 'prof_rows' and v in (0, 1, 2, 3, 4, 5, 6): sheets[k] = v
         elif k == 'base' and v in ('gsh', 'otm'): sheets[k] = v
         elif k == 'adjust' and isinstance(v, dict):
             adj = {}
@@ -337,6 +338,8 @@ def merge_client(stored, incoming):
                     if a.get('lat') is not None and a.get('lon') is not None and -90 <= float(a['lat']) <= 90 and -180 <= float(a['lon']) <= 180:
                         o['lat'] = round(float(a['lat']), 6); o['lon'] = round(float(a['lon']), 6)
                     if a.get('scale') and int(a['scale']) in SCALES: o['scale'] = int(a['scale'])
+                    if a.get('fw') and a.get('fh') and re.fullmatch(r'overview|day-\d{1,3}', str(sid)):
+                        o['fw'] = round(min(40.0, max(8.0, float(a['fw']))), 1); o['fh'] = round(min(30.0, max(6.0, float(a['fh']))), 1)
                     if o: adj[sid] = o
                 except (TypeError, ValueError): continue
             sheets['adjust'] = adj

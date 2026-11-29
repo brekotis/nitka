@@ -317,6 +317,15 @@ class Builder:
         """Строки общего профиля: части маршрута между переездами, длинные — режутся по ~100 км.
         Короткий кусок между переездами (день-два) отдельной строкой не идёт — он остаётся в соседней, переезд помечается."""
         T = self.T; Lof = lambda part: sum(T.profile(d)['Lpath'] for d in part)
+        try: want = int(self.o.get('prof_rows') or 0)
+        except (TypeError, ValueError): want = 0
+        if want >= 1:          # число рядов выбрано руками: дни делятся поровну по длине пути (один ряд — весь маршрут одним графиком)
+            days = list(T.DAYS); n = min(want, len(days)); cum = []; acc = 0.0
+            for d in days: acc += T.profile(d)['Lpath']; cum.append(acc)
+            cuts = []; lo = 0
+            for k in range(1, n):
+                i = min(range(lo, len(days) - (n - k)), key=lambda i: abs(cum[i] - acc * k / n)); cuts.append(i + 1); lo = i + 1
+            return [days[a:b] for a, b in zip([0] + cuts, cuts + [len(days)])]
         parts = [list(p) for p in T.PARTS]; tot = Lof([d for p in parts for d in p]); i = 0
         while len(parts) > 1 and i < len(parts):
             if Lof(parts[i]) < max(25.0, 0.15 * tot):
@@ -620,6 +629,7 @@ class Builder:
         try:
             if a.get('lat') is not None and a.get('lon') is not None: out['center'] = (float(a['lat']), float(a['lon']))
             if a.get('scale') and int(a['scale']) in BAR: out['scale'] = int(a['scale'])
+            if a.get('fw') and a.get('fh'): out['size'] = (min(40.0, max(8.0, float(a['fw']))), min(30.0, max(6.0, float(a['fh']))))      # поле карты, см
         except (TypeError, ValueError): pass
         return out
 
@@ -758,6 +768,11 @@ class Builder:
         la0, la1, lo0, lo1 = bbox(self.ALL)
         w = (lo1 - lo0) * self.KX; h = (la1 - la0) * self.KY
         best = None; a = self.adj('overview')
+        if a.get('size'):
+            # форма рамки задана руками; масштаб — заданный, иначе самый крупный, при котором нитка в неё помещается
+            FW, FH = a['size']
+            sc = a.get('scale') or next((x for x in (50000, 100000, 200000, 300000, 500000, 1000000, 2000000, 5000000) if w * 1e5 / x + 1.2 <= FW and h * 1e5 / x + 1.2 <= FH), 5000000)
+            return sc, FW > 18.0, FW, round(FH, 1), round(FW + 1.6, 1), a.get('center') or ((la0 + la1) / 2, (lo0 + lo1) / 2)
         if a.get('scale'):
             # масштаб задан руками: альбомный лист, высота поля — сколько нужно нитке (в разумных пределах)
             sc = a['scale']; fh = min(max(h * 1e5 / sc + 2.6, 9.0), 13.5)
@@ -888,6 +903,9 @@ class Builder:
         a0, a1, b0, b1 = bbox(self.T.day_pts(d))
         w = (b1 - b0) * self.KX + 1.1; h = (a1 - a0) * self.KY + 1.1
         a = self.adj(f'day-{d}'); center = a.get('center') or ((a0 + a1) / 2, (b0 + b1) / 2)
+        if a.get('size') and not a.get('scale'):      # рамку растянули руками — самый крупный масштаб, при котором день в неё помещается
+            for sc in (25000, 50000, 100000, 200000, 500000, 1000000):
+                if w * 1e5 / sc <= a['size'][0] and h * 1e5 / sc <= a['size'][1]: return sc, a['size'][1], center
         if a.get('scale'):
             return a['scale'], min(max(h * 1e5 / a['scale'], 8.0), 13.6), center
         if a.get('center'):       # рамку сдвинули, масштаб — автоматический
@@ -922,7 +940,9 @@ class Builder:
     def day(self, d):
         T = self.T
         sc, fh, center = self.day_plan(d)
-        v = View(center, sc, self.PAGE_W - 1.1, fh)
+        size = self.adj(f'day-{d}').get('size'); fw = self.PAGE_W - 1.1; page_w = self.PAGE_W
+        if size: fw, fh = size; page_w = max(self.PAGE_W, fw + 1.1)      # рамку дня растянули руками
+        v = View(center, sc, fw, fh)
         base, st = self.basemap(v, sc)
         ov = Overlay(v)
         photos = self.o.get('photos', True)
@@ -931,7 +951,7 @@ class Builder:
         dt = T.date(d) + (f'.{T.date_obj(d).year}' if T.date(d) else '')
         title = ' · '.join(x for x in [f'День {d}', dt, f'{km(P["L"])} км', f'набор {P["up"]:.0f} м', f'сброс {P["dn"]:.0f} м'] if x)
         gs = {25000: (0.5, 0.5), 50000: (1, 1), 100000: (2, 3)}.get(sc, (None, None))
-        sh = Sheet(v, base, ov.render(), title, self.day_chain(d), self.PAGE_W, fh + 15.5, lat_step=gs[0] and gs[0] / 60, lon_step=gs[1] and gs[1] / 60, top_cm=1.5)
+        sh = Sheet(v, base, ov.render(), title, self.day_chain(d), page_w, fh + 15.5, lat_step=gs[0] and gs[0] / 60, lon_step=gs[1] and gs[1] / 60, top_cm=1.5)
         y = self.foot(sh, sc, st['src'])
         x = sh.frame_box[0]
         segs, marks, camps = self.prof_inputs([d])

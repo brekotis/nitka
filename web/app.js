@@ -1311,6 +1311,10 @@ function frameEditor(s) {
   const f = s && s.frame; if (!f) return toast('У этого листа нет рамки — это график', true);
   const sheets = P().sheets; if (!sheets.adjust) sheets.adjust = {};
   const cur = sheets.adjust[s.id] || {}; let lat = cur.lat ?? f.lat, lon = cur.lon ?? f.lon, scale = cur.scale || 0, moved = cur.lat != null;
+  // форму рамки (ширину и высоту поля карты) можно менять у обзорной и у карт дней: у рабочей листы одинаковые
+  const canSize = s.id === 'overview' || s.id.startsWith('day-'); let fw = cur.fw || f.fw, fh = cur.fh || f.fh, sized = !!cur.fw;
+  const dayN = s.id.startsWith('day-') ? +s.id.slice(4) : 0;
+  const mine = P().pieces.filter(p => (p.role === 'main' || p.role === 'radial') && (!dayN || p.day === dayN)).flatMap(p => p.pts);
   const scales = s.id === 'region' ? [500000, 1000000, 2000000, 5000000] : s.id === 'overview' ? [50000, 100000, 200000, 300000, 500000, 1000000, 2000000] : s.id.startsWith('day-') ? [25000, 50000, 100000, 200000, 500000] : [];
   const fmt = v => '1:' + String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
   let fm = null;
@@ -1318,21 +1322,49 @@ function frameEditor(s) {
     <div class="fmap" id="fmap"></div>
     ${scales.length ? `<label class="field"><span>Масштаб</span><select id="fscale"><option value="0">сам подберётся (сейчас ${fmt(f.scale)})</option>${scales.map(v => `<option value="${v}"${v === scale ? ' selected' : ''}>${fmt(v)}</option>`).join('')}</select></label>`
       : '<div class="hint">Масштаб рабочей карты общий для всех листов — он в настройках слева.</div>'}
-    <div class="acts"><button class="btn ghost" data-auto ${f.manual || cur.lat != null || cur.scale ? '' : 'disabled'}>Вернуть как было</button><span style="flex:1"></span><button class="btn ghost" data-x>Отмена</button><button class="btn go" data-ok>Сохранить и пересобрать</button></div>`, (v, close) => {
+    ${canSize ? `<div class="fsize"><div class="chips"><button class="btn sm" data-fit>Подогнать рамку под нитку</button><span id="fdim" class="num"></span></div>
+      <div class="hint">Рамку можно растянуть: тяни синюю метку в правом нижнем углу. «Подогнать» сама делает рамку такой, чтобы ${dayN ? 'нитка дня' : 'вся нитка'} поместилась в выбранном масштабе.</div><div id="ffit" class="hint"></div></div>` : ''}
+    <div class="acts"><button class="btn ghost" data-auto ${f.manual || cur.lat != null || cur.scale || cur.fw ? '' : 'disabled'}>Вернуть как было</button><span style="flex:1"></span><button class="btn ghost" data-x>Отмена</button><button class="btn go" data-ok>Сохранить и пересобрать</button></div>`, (v, close) => {
     $('.modal', v).classList.add('wide');
-    const box = () => { const sc = scale || f.scale, hw = f.fw * sc / 100000 / 2, hh = f.fh * sc / 100000 / 2, dla = hh / 111.13, dlo = hw / (111.32 * Math.cos(lat * Math.PI / 180)); return [[lat - dla, lon - dlo], [lat + dla, lon + dlo]]; };
+    const kx = () => 111.32 * Math.cos(lat * Math.PI / 180), KY = 111.13;
+    const box = () => { const sc = scale || f.scale, hw = fw * sc / 100000 / 2, hh = fh * sc / 100000 / 2, dla = hh / KY, dlo = hw / kx(); return [[lat - dla, lon - dlo], [lat + dla, lon + dlo]]; };
+    // помещается ли нитка в рамку и какого размера выйдет лист
+    const info = () => {
+      if (!canSize) return;
+      const pageW = s.id === 'overview' ? fw + 1.6 : Math.max(18, fw + 1.1), a4 = pageW <= 21.1 ? 'A4 книжный' : pageW <= 29.8 ? 'A4 альбомный' : pageW <= 42.1 ? 'A3' : 'больше A3';
+      $('#fdim', v).textContent = `поле карты ${km(fw)} × ${km(fh)} см · лист ${a4}`;
+      const b = box(); let out = 0; for (const q of mine) if (q[0] < b[0][0] || q[0] > b[1][0] || q[1] < b[0][1] || q[1] > b[1][1]) out++;
+      const el = $('#ffit', v); el.className = out ? 'warnx' : 'hint ok';
+      el.textContent = !mine.length ? '' : out ? `Нитка выходит за рамку (${Math.round(100 * out / mine.length)} % точек снаружи) — растяни рамку, сдвинь её или возьми масштаб мельче.` : 'Нитка целиком в рамке.' + (pageW > 29.8 ? ' Лист шире A4: в общем PDF он уменьшится, для печати в масштабе бери PNG.' : '');
+    };
     fm = L.map($('#fmap', v), { attributionControl: false });
     tiles(S.base).addTo(fm);
     P().pieces.filter(p => p.role !== 'skip').forEach(p => { const ll = p.pts.map(q => [q[0], q[1]]); L.polyline(ll, { color: '#fff', weight: 6, interactive: false }).addTo(fm); L.polyline(ll, { color: (p.day || 1) % 2 ? RED : VIOLET, weight: 3, interactive: false }).addTo(fm); });
     const rect = L.rectangle(box(), { color: '#133C6A', weight: 3, fillColor: '#FEBC0E', fillOpacity: .12, interactive: false }).addTo(fm);
     const mk = L.marker([lat, lon], { draggable: true, icon: L.divIcon({ className: '', html: '<div class="fhandle">✥</div>', iconSize: [34, 34], iconAnchor: [17, 17] }) }).addTo(fm);
-    mk.on('drag', () => { const p = mk.getLatLng(); lat = +p.lat.toFixed(6); lon = +p.lng.toFixed(6); moved = true; rect.setBounds(box()); });
+    // ручка в правом нижнем углу — тянуть, чтобы менять ширину и высоту рамки (центр остаётся на месте)
+    const corner = canSize ? L.marker(box()[0].map((x, k) => (k ? box()[1][1] : x)), { draggable: true, icon: L.divIcon({ className: '', html: '<div class="fhandle size">⤡</div>', iconSize: [30, 30], iconAnchor: [15, 15] }) }).addTo(fm) : null;
+    const redraw = keep => { rect.setBounds(box()); if (corner && !keep) corner.setLatLng([box()[0][0], box()[1][1]]); info(); };
+    if (corner) corner.on('drag', () => { const p = corner.getLatLng(), sc = scale || f.scale;
+      fw = Math.min(40, Math.max(8, +(2 * Math.abs(p.lng - lon) * kx() * 100000 / sc).toFixed(1))); fh = Math.min(30, Math.max(6, +(2 * Math.abs(lat - p.lat) * KY * 100000 / sc).toFixed(1))); sized = true; redraw(true); });
+    if (corner) corner.on('dragend', () => redraw());
+    mk.on('drag', () => { const p = mk.getLatLng(); lat = +p.lat.toFixed(6); lon = +p.lng.toFixed(6); moved = true; redraw(); });
     fm.fitBounds(L.latLngBounds(box()).pad(0.45), { animate: false }); setTimeout(() => fm.invalidateSize(), 60);
-    const sel = $('#fscale', v); if (sel) sel.onchange = () => { scale = +sel.value; rect.setBounds(box()); fm.fitBounds(L.latLngBounds(box()).pad(0.45)); };
+    const sel = $('#fscale', v); if (sel) sel.onchange = () => { scale = +sel.value; redraw(); fm.fitBounds(L.latLngBounds(box()).pad(0.45)); };
+    const fit = $('[data-fit]', v); if (fit) fit.onclick = () => {      // рамка — по нитке: центр и размер под выбранный масштаб, с полем по сантиметру с каждой стороны
+      if (!mine.length) return; const la = mine.map(q => q[0]), lo = mine.map(q => q[1]), sc = scale || f.scale;
+      const a0 = Math.min(...la), a1 = Math.max(...la), b0 = Math.min(...lo), b1 = Math.max(...lo);
+      lat = +((a0 + a1) / 2).toFixed(6); lon = +((b0 + b1) / 2).toFixed(6); moved = true; sized = true;
+      const needW = (b1 - b0) * kx() * 100000 / sc + 2.2, needH = (a1 - a0) * KY * 100000 / sc + 2.6;
+      fw = Math.min(40, Math.max(8, +needW.toFixed(1))); fh = Math.min(30, Math.max(6, +needH.toFixed(1)));
+      mk.setLatLng([lat, lon]); redraw(); fm.fitBounds(L.latLngBounds(box()).pad(0.3));
+      if (needW > 40 || needH > 30) toast('В этом масштабе нитка не помещается даже в самую большую рамку (40 × 30 см) — возьми масштаб мельче', true);
+    };
+    info();
     const done = async adj => { fm.remove(); close(); if (adj) sheets.adjust[s.id] = adj; else delete sheets.adjust[s.id]; dirty(); $$('.light').forEach(x => x.remove()); await build([s.id]); toast('Пересобираю лист с новой рамкой'); };
     $('[data-x]', v).onclick = () => { fm.remove(); close(); };
     $('[data-auto]', v).onclick = () => done(null);
-    $('[data-ok]', v).onclick = () => { const a = {}; if (moved) { a.lat = lat; a.lon = lon; } if (scale) a.scale = scale; done(Object.keys(a).length ? a : null); };
+    $('[data-ok]', v).onclick = () => { const a = {}; if (moved) { a.lat = lat; a.lon = lon; } if (scale) a.scale = scale; if (sized && canSize) { a.fw = fw; a.fh = fh; a.scale = scale || f.scale; } done(Object.keys(a).length ? a : null); };
   });
 }
 function newType(q) {
@@ -1380,6 +1412,17 @@ function workScaleField(sh) {
     `<button class="chip${sm === v ? ' on' : ''}" data-a="scheme" data-v="${v}">${t}</button>`).join('')}</div>${sm === 'auto' ? `<div class="hint">Сейчас — ${auto}: ${n > 4 ? 'рамки стольких листов на обзорной закрыли бы маршрут' : 'листов немного, рамки на обзорной не мешают'}.</div>` : ''}</div>` : '';
   return `<div class="field"><span>Масштаб рабочей карты</span><div class="chips">${chips}</div>${tip}</div>${sh.work !== false ? scheme : ''}`;
 }
+// Высотный профиль маршрута: сколько рядов графиков. Один ряд — весь маршрут одним графиком; чем длиннее поход,
+// тем теснее на нём подписи, поэтому подсказываем число рядов по длине и числу дней.
+function profRowsField(sh, sm) {
+  const pr = P(), walk = pr.pieces.filter(p => p.role === 'main' || p.role === 'radial');
+  const nd = new Set(walk.map(p => p.day).filter(Boolean)).size || 1, kmTot = sm && sm.km ? sm.km : dayKm(walk);
+  const rec = Math.min(4, Math.max(1, Math.ceil(Math.max(kmTot / 110, nd / 9)))), cur = +sh.prof_rows || 0;
+  return `<div class="field"><span>Высотный профиль: рядов графиков</span><div class="chips">${[[0, 'Сама'], [1, '1 — одним графиком'], [2, '2'], [3, '3'], [4, '4']].filter(([v]) => v <= nd).map(([v, t]) =>
+      `<button class="chip${cur === v ? ' on' : ''}" data-a="profrows" data-v="${v}">${t}${v === rec ? ' <small>подходит</small>' : ''}</button>`).join('')}</div>
+    <div class="hint">${cur === 0 ? 'Сама: части маршрута между переездами, длинные — примерно по 100 км на ряд.' : cur === 1 ? 'Весь маршрут одним графиком, без разрывов.' : `Дни делятся на ${cur} ${plural(cur, 'ряд', 'ряда', 'рядов')} поровну по длине пути.`}
+      ${cur && cur < rec ? ` Для ${nd} ${plural(nd, 'дня', 'дней', 'дней')} и ${km(kmTot, 0)} км подписи перевалов и ночёвок могут слипаться — удобнее ${rec} ${plural(rec, 'ряд', 'ряда', 'рядов')}.` : ''}</div></div>`;
+}
 function stepMaps() {
   const pr = P(); const sh = pr.sheets || {}; const b = S.build || { state: 'none', sheets: [] };
   const running = ['running', 'queued'].includes(b.state); const sheets = b.sheets || []; const ok = sheets.filter(s => s.state === 'ok');
@@ -1396,6 +1439,7 @@ function stepMaps() {
         <div class="hint">${isPlan() ? 'На картах: «нитка — планируемый маршрут», сводка — «график движения (план)».' : 'На картах: «нитка — трек группы».'}${pr.meta.mode ? '' : ' Выбрано по дате похода.'}</div></div>
       <div class="field"><span>Основа</span><div class="chips">${[['otm', 'OpenTopoMap'], ['gsh', 'Генштаб и ГГЦ, где есть']].map(([v, t]) => `<button class="chip${(sh.base || 'otm') === v ? ' on' : ''}" data-a="sbase" data-v="${v}">${t}</button>`).join('')}</div>
         <div class="hint">OpenTopoMap есть везде. Генштаб подробнее в горах, но покрывает не всё — где его нет, подставится OpenTopoMap.</div></div>
+      ${sh.profile !== false ? profRowsField(sh, sm) : ''}
       <div class="field"><span>Подписи на картах</span><div class="chips">${[['normal', 'Обычные'], ['small', 'Мелкие']].map(([v, t]) => `<button class="chip${(sh.labels || 'normal') === v ? ' on' : ''}" data-a="slabels" data-v="${v}">${t}</button>`).join('')}</div>
         <div class="hint">«Мелкие» — на 15 % меньше: когда перевалов и ночёвок много и подписи закрывают карту.</div></div>
       ${pr.points.some(q => q.type === 'photo') ? `<label class="switch"><input type="checkbox" data-c="sheet" data-f="photos" ${sh.photos !== false ? 'checked' : ''}>Фототочки на картах дней и рабочих листах</label>` : ''}
@@ -1828,6 +1872,7 @@ const A = {
   scheme(el) { P().sheets.scheme = el.dataset.v; dirty(); paintPanel(); },
   sbase(el) { P().sheets.base = el.dataset.v; dirty(); paintPanel(); },
   slabels(el) { P().sheets.labels = el.dataset.v; dirty(); paintPanel(); },
+  profrows(el) { P().sheets.prof_rows = +el.dataset.v; dirty(); paintPanel(); },
   build() { build(); },
   tosettings() { const p = $('.build .panel'); p && p.scrollIntoView({ behavior: 'smooth' }); },
   view(el, ev) { if (ev.target.closest('[data-stop]')) return; lightbox(+el.dataset.i); },
