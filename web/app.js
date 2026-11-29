@@ -762,11 +762,13 @@ function checkBlock() {
       <div class="chips"><button class="btn sm" data-a="tcshow" data-i="${i}">Показать</button><button class="btn sm go" data-a="tcunt" data-i="${i}">Спрямить</button><button class="btn sm" data-a="tcued" data-i="${i}" title="Открыть в редакторе трека${f.join ? ' — оба куска сразу' : ''}">В редакторе</button><button class="btn sm ghost" data-a="tcok" data-i="${i}">Это не ошибка</button></div></div>`).join('')}</details>` : ''}</div><div class="hint">Любую правку можно отменить: «Отменить правку» и «Вернуть как было» — у куска на шаге «Дни». Там же — «Редактор трека» для любого куска.</div></div>`;
 }
 function exportBlock() {
-  const st = S.gstep ?? 30, sp = S.gsplit || 'day';
-  return `<div class="sec"><h3>Скачать чистый GPX</h3><div class="hint">Нитка по дням, варианты и точки — без «звёздочек» и вырезанных выбросов, с временем, если оно было. Для nakarte, навигатора или анализа.</div>
-    <div class="field"><span>Прореживание</span><div class="chips">${[[0, 'не прореживать'], [10, '10 м'], [30, '30 м'], [50, '50 м']].map(([v, t]) => `<button class="chip${st === v ? ' on' : ''}" data-a="gstep" data-v="${v}">${t}</button>`).join('')}</div></div>
-    <div class="chips">${[['day', 'по дням'], ['one', 'одним треком']].map(([v, t]) => `<button class="chip${sp === v ? ' on' : ''}" data-a="gsplit" data-v="${v}">${t}</button>`).join('')}
-      <a class="btn sm go" href="/api/projects/${S.pid}/export.gpx?step=${st}&split=${sp}" download>Скачать GPX</a></div></div>`;
+  const st = S.gstep ?? 0, sp = S.gsplit || 'one';
+  return `<div class="sec"><h3>Скачать правленый трек (GPX)</h3><div class="hint">Нитка со всеми твоими правками, варианты и точки — без вырезанных выбросов, с временем, если оно было. Для nakarte, навигатора или анализа.</div>
+    <div class="field"><span>Как разбить</span><div class="chips">${[['one', 'одним треком — как был'], ['day', 'по дням']].map(([v, t]) => `<button class="chip${sp === v ? ' on' : ''}" data-a="gsplit" data-v="${v}">${t}</button>`).join('')}</div>
+      <div class="hint">${sp === 'one' ? 'Вся нитка одним треком, без деления на дни и куски.' : 'Отдельный трек на каждый день похода.'}</div></div>
+    <div class="field"><span>Точки</span><div class="chips">${[[0, 'все, как есть'], [10, 'каждые 10 м'], [30, '30 м'], [50, '50 м']].map(([v, t]) => `<button class="chip${st === v ? ' on' : ''}" data-a="gstep" data-v="${v}">${t}</button>`).join('')}</div>
+      <div class="hint">${st ? `Прореживание: точки не чаще, чем раз в ${st} м, — файл легче, но нитка чуть короче.` : 'Без прореживания — длина нитки в файле та же, что в походе.'}</div></div>
+    <div class="chips"><a class="btn sm go" href="/api/projects/${S.pid}/export.gpx?step=${st}&split=${sp}" download>Скачать GPX</a></div></div>`;
 }
 let editLayer = null;
 function showStretch(p, i0, i1, fit) {      // участок куска — красным поверх карты
@@ -813,10 +815,12 @@ function drawPreview() {
 }
 function daysModel() {
   const used = P().pieces.filter(p => p.role === 'main' || p.role === 'radial').sort((a, b) => a.order - b.order);
-  const max = Math.max(0, ...used.map(p => p.day || 0));
-  const days = []; for (let n = 1; n <= max; n++) days.push({ n, pieces: used.filter(p => p.day === n) });
+  // днёвка: кусок, записанный, пока группа стояла на месте, — в нитку и километраж не идёт, а день остаётся днём похода
+  const rest = P().pieces.filter(p => p.role === 'rest');
+  const max = Math.max(0, ...used.map(p => p.day || 0), ...rest.map(p => p.day || 0));
+  const days = []; for (let n = 1; n <= max; n++) days.push({ n, pieces: used.filter(p => p.day === n), rest: rest.filter(p => p.day === n) });
   const rides = P().pieces.filter(p => p.role === 'ride'); rides.forEach(r => { delete r.shown; });
-  return { days, loose: used.filter(p => !p.day), skipped: P().pieces.filter(p => p.role === 'skip'), rides, max };
+  return { days, loose: used.filter(p => !p.day), skipped: P().pieces.filter(p => p.role === 'skip' || (p.role === 'rest' && !p.day)), rides, max };
 }
 // Переезды. Между днями нитка прерывается больше чем на километр — значит, ехали: спросим чем, сервер проложит дорогу.
 // Кусок трека, записанный в автобусе, получает роль «переезд» — в дни и километраж не идёт, на картах серый пунктир.
@@ -933,10 +937,12 @@ function paintPanel(top) {
   const el = $('#panel'); if (!el) return;
   const y = el.scrollTop; const out = $('.out'); const y2 = out ? out.scrollTop : 0;
   const own = S.role === 'view' || S.hist || S.planner;      // страница просмотра, журнал или планировщик — вместо шага
-  el.className = S.step === 'maps' && !own ? 'build-host' : 'panel';
+  const view = S.role === 'view' ? 'viewer' : S.planner && PLN ? 'planner' : S.hist ? 'history' : S.step;
+  // тот же экран, просто нажали кнопку — без анимации появления: она только для смены шага
+  el.className = (S.step === 'maps' && !own ? 'build-host' : 'panel') + (el.dataset.view === view && !top ? ' still' : '');
   el.style.cssText = S.step === 'maps' && !own ? 'overflow:hidden;min-height:0;display:block;height:100%' : '';
   el.innerHTML = S.role === 'view' ? viewerPanel() : S.planner && PLN ? PLN.panel() : S.hist ? historyPanel() : ({ tracks: stepTracks, days: stepDays, points: stepPoints, maps: stepMaps })[S.step]();
-  el.dataset.view = S.role === 'view' ? 'viewer' : S.planner && PLN ? 'planner' : S.hist ? 'history' : S.step;
+  el.dataset.view = view;
   if (!top) { el.scrollTop = y; const o = $('.out'); if (o) o.scrollTop = y2; } else el.scrollTop = 0;
   if (S.step === 'tracks') bindDrop();
   markSteps();
@@ -960,6 +966,9 @@ function infoText(i) {
   if (ve) parts.push(`${ve} ${plural(ve, 'аварийный выход', 'аварийных выхода', 'аварийных выходов')}`);
   if (i.timed) parts.push(`время записано у ${i.timed} ${plural(i.timed, 'куска', 'кусков', 'кусков')}`);
   if (i.stops) parts.push(`${i.stops} ${plural(i.stops, 'остановка', 'остановки', 'остановок')}${i.stars_km >= 0.05 ? ` — «звёздочки» на них убраны, это ${km(i.stars_km)} км пути, которого не было` : ''}`);
+  // длина нитки в файле и в походе — если чистка что-то изменила, говорим сколько и почему
+  if (i.raw_km && i.raw_km - i.kept_km >= 0.05) parts.push(`длина: в файле ${km(i.raw_km)} км, в походе ${km(i.kept_km)} км${i.smooth_km >= 0.05 ? ` (${km(i.smooth_km)} км — дрожание сырой записи GPS, точки шли чаще 4 м)` : ''}`);
+  else if (i.raw_km) parts.push('длина нитки — как в файле');
   if (i.upgraded) parts.push(`к ${i.upgraded} ${plural(i.upgraded, 'куску', 'кускам', 'кускам')}, загруженным раньше, добавлено время — дни и правки остались`);
   return parts.join(', ');
 }
@@ -1039,7 +1048,7 @@ function kcoefField(k) {
 function pieceRow(p, maxDay) {
   return `<div class="pc${S.selPiece === p.id ? ' sel' : ''}" data-a="piece" data-id="${p.id}"><span class="nm">${esc(p.name)}</span><span class="num hint">${km(p.km || 0)} км</span>
     <span class="ctl"><span class="hint">день</span><input type="number" min="1" max="${maxDay + 30}" value="${p.day || ''}" data-c="pday" data-id="${p.id}" aria-label="День">
-    <select data-c="prole" data-id="${p.id}" aria-label="Что это"><option value="main"${p.role === 'main' ? ' selected' : ''}>основная нитка</option><option value="radial"${p.role === 'radial' ? ' selected' : ''}>радиальный выход</option><option value="ride"${p.role === 'ride' ? ' selected' : ''}>переезд на транспорте</option><option value="skip"${p.role === 'skip' ? ' selected' : ''}>не использовать</option><option value="alt">запасной вариант</option><option value="exit">аварийный выход</option></select>
+    <select data-c="prole" data-id="${p.id}" aria-label="Что это"><option value="main"${p.role === 'main' ? ' selected' : ''}>основная нитка</option><option value="radial"${p.role === 'radial' ? ' selected' : ''}>радиальный выход</option><option value="ride"${p.role === 'ride' ? ' selected' : ''}>переезд на транспорте</option><option value="rest"${p.role === 'rest' ? ' selected' : ''}>днёвка — стояли на месте</option><option value="skip"${p.role === 'skip' ? ' selected' : ''}>не использовать</option><option value="alt">запасной вариант</option><option value="exit">аварийный выход</option></select>
     ${p.role === 'ride' ? `<select data-c="prmode" data-id="${p.id}" aria-label="Чем ехали">${Object.entries(RIDE).map(([k, t]) => `<option value="${k}"${(p.ride || 'bus') === k ? ' selected' : ''}>${t}</option>`).join('')}</select>` : ''}
     <span class="sp" style="flex:1"></span><button class="icon-btn" data-a="pmove" data-id="${p.id}" data-d="-1" title="Раньше">${I.up}</button><button class="icon-btn" data-a="pmove" data-id="${p.id}" data-d="1" title="Позже">${I.down}</button></span>${radialCtl(p)}
     <span class="ctl pedit${p.edited ? ' has' : ''}"><button class="btn sm go only-sel" data-a="edopen" data-id="${p.id}">✎ Редактор трека</button>${p.undo ? `<button class="btn sm" data-a="pundo" data-id="${p.id}">↶ Отменить правку</button>` : ''}${p.edited ? `<button class="btn sm ghost" data-a="preset" data-id="${p.id}">Вернуть как было</button>` : ''}</span></div>`;
@@ -1047,10 +1056,10 @@ function pieceRow(p, maxDay) {
 function stepDays() {
   const pr = P(); const M = daysModel(); const k = pr.meta.kcoef || 1;
   const dayBlock_ = d => { const dt = dateOf(d.n);
-      if (!d.pieces.length) return `<div class="day rest"><header>День ${d.n}${dt ? ' · ' + dm(dt) : ''} <small>днёвка — трека нет</small></header></div>`;
+      if (!d.pieces.length) return `<div class="day rest"><header>День ${d.n}${dt ? ' · ' + dm(dt) : ''} <small>днёвка${d.rest.length ? ' — стояли на месте' : ' — трека нет'}</small></header>${d.rest.map(p => pieceRow(p, M.max)).join('')}</div>`;
       const tt = dayTime(d.pieces);
       const canRad = d.pieces.some(p => p.role === 'main');
-      return `<div class="day${d.n % 2 ? '' : ' even'}"><header>День ${d.n}${dt ? ` · ${dm(dt)}, ${wd(dt)}` : ''} <small class="num">≈ ${km(dayKm(d.pieces))} км</small>${tt ? `<span class="dtime num" title="Выход — приход по местному времени; ЧХВ — чистое ходовое время без остановок">${tt.start}–${tt.end} · ЧХВ ${hmDur(tt.move)}${tt.stops ? ` · ${tt.stops} ${plural(tt.stops, 'привал', 'привала', 'привалов')}` : ''}</span>` : ''}</header>${d.pieces.map(p => pieceRow(p, M.max)).join('')}${canRad ? `<div class="pc dayrow"><button class="btn sm ghost" data-a="dayrad" data-d="${d.n}" title="Склеить куски дня в один радиальный выход — от ночёвки и обратно">⇄ Весь день — радиалка</button></div>` : ''}</div>`; };
+      return `<div class="day${d.n % 2 ? '' : ' even'}"><header>День ${d.n}${dt ? ` · ${dm(dt)}, ${wd(dt)}` : ''} <small class="num">≈ ${km(dayKm(d.pieces))} км</small>${tt ? `<span class="dtime num" title="Выход — приход по местному времени; ЧХВ — чистое ходовое время без остановок">${tt.start}–${tt.end} · ЧХВ ${hmDur(tt.move)}${tt.stops ? ` · ${tt.stops} ${plural(tt.stops, 'привал', 'привала', 'привалов')}` : ''}</span>` : ''}</header>${[...d.pieces, ...d.rest].map(p => pieceRow(p, M.max)).join('')}${canRad ? `<div class="pc dayrow"><button class="btn sm ghost" data-a="dayrad" data-d="${d.n}" title="Склеить куски дня в один радиальный выход — от ночёвки и обратно">⇄ Весь день — радиалка</button></div>` : ''}</div>`; };
   const fast = fastPieces();
   if (!pr.pieces.length) return `<h2>Дни</h2><p>Сначала загрузи трек.</p><div class="next"><button class="btn" data-a="step" data-step="tracks">← К трекам</button></div>`;
   const total = M.days.reduce((s, d) => s + dayKm(d.pieces), 0) + dayKm(M.loose);
@@ -1080,6 +1089,7 @@ function stepDays() {
     ${M.days.map(d => dayBlock_(d) + rideRow(M, d)).join('')}
     ${(() => { const loose = M.rides.filter(r => !r.shown); return loose.length ? `<div class="day ridebox"><header>Переезды <small>${loose.length} · в километраж не входят</small></header>${loose.map(p => pieceRow(p, M.max)).join('')}</div>` : ''; })()}
     ${varsBlock()}
+    ${pr.pieces.some(p => p.role === 'main' || p.role === 'radial') ? exportBlock() : ''}
     ${M.skipped.length ? `<details class="day skip"><summary style="list-style:none;cursor:pointer"><header>Не используются <small>${M.skipped.length} · нажми, чтобы показать</small></header></summary>${M.skipped.map(p => pieceRow(p, M.max)).join('')}</details>` : ''}
     <div class="next"><button class="btn" data-a="step" data-step="tracks">← Треки</button><button class="btn go" data-a="step" data-step="points">Дальше: точки →</button></div>`;
 }
@@ -1659,7 +1669,7 @@ function drawPieces() {
     lines[p.id] = l;
   };
   const ps = P().pieces;
-  ps.filter(p => p.role === 'skip').forEach(p => draw(p, { color: '#8A97A8', weight: 2, dashArray: '2 6', opacity: .7 }));
+  ps.filter(p => p.role === 'skip' || p.role === 'rest').forEach(p => draw(p, { color: '#8A97A8', weight: 2, dashArray: '2 6', opacity: .7 }));
   ps.filter(p => p.role === 'ride').forEach(p => draw(p, { color: '#5F5F5F', weight: 3, dashArray: '8 6' }));
   ps.filter(p => p.role === 'alt').forEach(p => draw(p, { color: '#1F6FD1', weight: 3.2, dashArray: '9 6' }));
   ps.filter(p => p.role === 'exit').forEach(p => { draw(p, { color: '#E2001A', weight: 3.2 }); L.polyline(p.pts.map(q => [q[0], q[1]]), { color: '#111827', weight: 3.2, dashArray: '7 7', interactive: false }).addTo(pieceLayer); });

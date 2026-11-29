@@ -394,15 +394,25 @@ def export_gpx(proj, step=0, split='day'):
     trks = []; days = {}
     for p in pcs:
         if p['role'] in ('main', 'radial'): days.setdefault(p.get('day') or 0, []).append(p)
+    def joined(ps):
+        """Куски подряд — одним отрезком, пока нитка не прерывается (разрыв больше 300 м — переезд — начинает новый отрезок):
+        в nakarte и навигаторе трек не рассыпается на куски, на которые он поделён в «Нитке»."""
+        segs = []
+        for p in ps:
+            sq = thin(p['pts'], piece_times(p))
+            if segs and dist(segs[-1][-1][0][:2], sq[0][0][:2]) <= 300:
+                segs[-1] += sq[1:] if dist(segs[-1][-1][0][:2], sq[0][0][:2]) < 3 else sq
+            else: segs.append(list(sq))
+        return segs
     if split == 'one':
-        trks.append((meta.get('title') or 'Маршрут', [thin(p['pts'], piece_times(p)) for ps in days.values() for p in ps]))
+        trks.append((meta.get('title') or 'Маршрут', joined([p for ps in days.values() for p in ps])))
     else:
         for d, ps in sorted(days.items()):
             nm = f'День {d}' if d else 'Без дня'
             if d and start:
                 from datetime import date, timedelta
                 nm += ' · ' + (date.fromisoformat(start) + timedelta(days=d - 1)).strftime('%d.%m.%Y')
-            trks.append((nm, [thin(p['pts'], piece_times(p)) for p in ps]))
+            trks.append((nm, joined(ps)))
     vars_ = {v['id']: v for v in proj.get('variants', [])}
     for p in pcs:
         if p['role'] in ('alt', 'exit'):

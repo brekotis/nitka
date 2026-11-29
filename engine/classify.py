@@ -463,12 +463,20 @@ def _split_by_date(seg, tzh=None):
 def _pts_out(seg, stat=None):
     """Точки куска для хранения и их время (или None). stat — сюда пишется, сколько «звёздочек» убрано."""
     timed = sum(1 for p in seg if p[3]) >= 0.9 * len(seg)
-    keep = []
+    keep = []; L0 = sum(dist(a[:2], b[:2]) for a, b in zip(seg, seg[1:])) if stat is not None else 0.0
     if timed:
         seg, keep, removed, nstops = collapse_stops(seg)
         if stat is not None: stat['removed'] = stat.get('removed', 0.0) + removed; stat['stops'] = stat.get('stops', 0) + nstops
-    # упрощаются только записанные GPS-треки (густые, с временем); нарисованная вручную нитка остаётся как есть
-    if len(seg) > 2500 or sum(1 for p in seg if p[3]) > len(seg) * 0.5: seg = simplify(seg, 2.0, keep)
+    # Упрощение. Сырая запись прибора (точка каждые метр-три) дрожит на пару метров — её упрощаем с допуском 2 м, иначе
+    # в походе десятки тысяч точек. Трек, который уже почищен или прорежен (точки реже 4 м), и нарисованную нитку не трогаем:
+    # их длина должна остаться такой же, как в файле. Только очень длинный кусок слегка прореживается (допуск 0,7 м).
+    n = len(seg); L1 = sum(dist(a[:2], b[:2]) for a, b in zip(seg, seg[1:])) if n > 1 else 0.0
+    step = L1 / (n - 1) if n > 1 else 0.0
+    if n > 600 and step < 4.0: seg = simplify(seg, 2.0, keep)
+    elif n > 8000: seg = simplify(seg, 0.7, keep)
+    if stat is not None:
+        L2 = sum(dist(a[:2], b[:2]) for a, b in zip(seg, seg[1:]))
+        stat['raw'] = stat.get('raw', 0.0) + L0; stat['kept'] = stat.get('kept', 0.0) + L2; stat['smooth'] = stat.get('smooth', 0.0) + max(0.0, L1 - L2)
     ts = _fill_times([p[3] for p in seg]) if timed else None
     has_ele = sum(1 for p in seg if p[2] is not None) >= len(seg) * 0.9
     if has_ele:
@@ -612,6 +620,7 @@ def merge_import(proj, layers, src_name, as_role='main', tz=None):
                 variants=[dict(kind=v['kind'], title=v['title']) for v in var_made],
                 timed=sum(1 for x in proj['pieces'] if x.get('src') == sid and x.get('tm')), upgraded=upgraded,
                 stops=stat.get('stops', 0), stars_km=round(stat.get('removed', 0.0) / 1000, 2),
+                raw_km=round(stat.get('raw', 0.0) / 1000, 2), kept_km=round(stat.get('kept', 0.0) / 1000, 2), smooth_km=round(stat.get('smooth', 0.0) / 1000, 2),
                 unassigned=sum(1 for p in proj['pieces'] if not p.get('day') and p['role'] in ('main', 'radial')))
 
 def chain_order(proj, days=None):

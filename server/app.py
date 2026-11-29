@@ -286,7 +286,7 @@ def merge_client(stored, incoming):
         s = {k: v for k, v in s.items() if k not in ('shape', 'once')}
         if p.get('shape') in ('back', 'loop', 'lolli'): s['shape'] = p['shape']      # форма радиалки, выбранная вручную
         if isinstance(p.get('once'), bool): s['once'] = p['once']      # обратный путь этой радиалки: в одну сторону или нет (иначе — как во всём походе)
-        role = p.get('role') if p.get('role') in ('main', 'radial', 'skip', 'alt', 'exit', 'ride') else 'main'
+        role = p.get('role') if p.get('role') in ('main', 'radial', 'skip', 'alt', 'exit', 'ride', 'rest') else 'main'
         s.pop('var', None); s.pop('ride', None)
         if role == 'ride': s['ride'] = p.get('ride') if p.get('ride') in classify.RIDE else 'bus'      # переезд: чем ехали
         if role in classify.VAR_ROLES:      # кусок варианта: без дня, привязан к варианту

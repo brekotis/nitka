@@ -160,6 +160,8 @@ input::placeholder { color: #94A3B5; }
 .ed-body.wide .mapwrap { display: none; }
 .panel { overflow-y: auto; background: var(--paper); border-right: var(--line); padding: 20px 20px 0; display: flex; flex-direction: column; gap: 18px; scroll-behavior: smooth; }
 .panel > * { flex: none; animation: rise .28s var(--ease) backwards; }
+/* тот же шаг, просто нажали кнопку — содержимое не появляется заново */
+#panel.still > *, #panel.still .panel > *, #panel.still .pe, #panel.still .sheet.ok { animation: none; }
 .panel h2 { font-size: 36px; color: var(--navy); }
 .panel h2 + p { margin: -10px 0 0; color: var(--muted); }
 .sec { display: grid; gap: 10px; }
