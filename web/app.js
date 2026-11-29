@@ -1470,7 +1470,7 @@ function stepMaps() {
       ${b.state === 'none' && hasTrack ? `<div class="banner blue"><b>Всё готово к сборке.</b> Нажми «Собрать карты» — листы будут появляться здесь по одному.</div>` : ''}
       <div class="gal">${sheets.map((s, i) => s.state === 'ok' ? `<div class="sheet ok" data-a="view" data-i="${i}" style="animation-delay:${running ? 0 : Math.min(i, 12) * 35}ms"><div class="pic"><img loading="lazy" src="/files/${S.pid}/${s.file.replace('.png', '.thumb.jpg')}?v=${s.ver || 0}" alt=""></div>
           <div class="cap"><b>${esc(s.title)}</b><div class="s">${km(s.w_cm)} × ${km(s.h_cm)} см${s.note ? ' · ' + esc(s.note) : ''}</div>
-          <div class="dl"><a href="/files/${S.pid}/${s.file}?dl=1" data-stop>PNG</a><a href="/files/${S.pid}/${s.file.replace('.png', '.jpg')}?dl=1" data-stop>JPG</a>${s.frame ? `<a href="#" data-stop data-a="frame" data-i="${i}" title="Сдвинуть рамку или поменять масштаб этого листа">Рамка</a>` : ''}</div></div></div>`
+          <div class="dl"><a href="/files/${S.pid}/${s.file}?dl=1" data-stop>PNG</a><a href="/files/${S.pid}/${s.file.replace('.png', '.jpg')}?dl=1" data-stop>JPG</a><a href="#" data-stop data-a="sheetpdf" data-i="${i}" title="PDF, в котором подписи и надписи — настоящий текст: их можно править в Acrobat, Inkscape или Illustrator. Собирается секунд десять">PDF с текстом</a>${s.frame ? `<a href="#" data-stop data-a="frame" data-i="${i}" title="Сдвинуть рамку или поменять масштаб этого листа">Рамка</a>` : ''}</div></div></div>`
         : `<div class="sheet ${s.state === 'run' ? 'run' : ''}"><div class="pic"><div class="wait">${s.state === 'run' ? 'рисую' : s.state === 'err' ? 'ошибка' : 'ждёт'}</div></div><div class="cap"><b>${esc(s.title)}</b><div class="s">${s.state === 'err' ? esc(s.error || '') : '&nbsp;'}</div></div></div>`).join('')}</div>
       ${sm ? summaryHtml(sm, b) : ''}
     </section></div>`;
@@ -1523,7 +1523,7 @@ function lightbox(i) {
   const el = document.createElement('div'); el.className = 'light';
   const show = () => { const s = oks[pos][0];
     const ro = S.role === 'view';
-    el.innerHTML = `<header><b>${esc(s.title)}</b><span class="hint" style="color:#cfe0f2">${pos + 1} / ${oks.length}</span>${s.frame && !ro ? '<button class="btn ghost sm" data-l="frame">Рамка</button>' : ''}${ro ? '' : '<button class="btn ghost sm" data-l="rebuild">Пересобрать этот лист</button>'}<a class="btn ghost sm" href="${fileUrl(s.file, true)}">PNG</a><a class="btn ghost sm" href="${fileUrl(s.file.replace('.png', '.jpg'), true)}">JPG</a>
+    el.innerHTML = `<header><b>${esc(s.title)}</b><span class="hint" style="color:#cfe0f2">${pos + 1} / ${oks.length}</span>${s.frame && !ro ? '<button class="btn ghost sm" data-l="frame">Рамка</button>' : ''}${ro ? '' : '<button class="btn ghost sm" data-l="rebuild">Пересобрать этот лист</button>'}<a class="btn ghost sm" href="${fileUrl(s.file, true)}">PNG</a><a class="btn ghost sm" href="${fileUrl(s.file.replace('.png', '.jpg'), true)}">JPG</a><button class="btn ghost sm" data-a="sheetpdf" data-i="${oks[pos][1]}" title="PDF, в котором подписи — настоящий текст: их можно править в Acrobat, Inkscape или Illustrator">PDF с текстом</button>
       <button class="icon-btn" data-l="prev" title="Назад">${I.back}</button><button class="icon-btn" data-l="next" title="Вперёд" style="transform:scaleX(-1)">${I.back}</button><button class="icon-btn" data-l="close" title="Закрыть">${I.x}</button></header>
       <div class="view"><img src="/files/${S.pid}/${s.file.replace('.png', '.prev.jpg')}?v=${s.ver || 0}${S.share ? '&' + sq() : ''}" alt="${esc(s.title)}"></div>`; };
   const close = () => { el.remove(); document.removeEventListener('keydown', key); };
@@ -1958,6 +1958,19 @@ A.ride = async el => { try { await flush(); const r = await api('POST', `/api/pr
 A.rideoff = async el => { try { await flush(); const r = await api('POST', `/api/projects/${S.pid}/ride`, { a: +el.dataset.d, mode: null }, false, 'Убираю переезд…'); S.proj = r.project; toast(r.msg); paintPanel(); drawPieces(); } catch (e) { toast(e.message, true); } };
 A.mkride = () => { const f = fastPieces(); f.forEach(p => { p.role = 'ride'; p.ride = 'bus'; p.day = null; }); dirty(); paintPanel(); drawPieces(); toast(`${f.length > 1 ? 'Отмечены переездами' : 'Отмечен переездом'} — чем ехали, поправь в списке «Переезды»`); };
 A.vname = async el => { await flush(); const r = await varOp({ action: 'name', var: el.dataset.id }, 'Смотрю, что подписано на карте рядом…'); if (r && r.ok === false) toast(r.msg, true); };
+// PDF листа с настоящим текстом: сервер рисует лист заново (карта без надписей + текст поверх) — секунд десять
+A.sheetpdf = async el => {
+  const s = ((S.build || {}).sheets || [])[+el.dataset.i]; if (!s) return;
+  const off = loadOn('Собираю PDF с редактируемым текстом — секунд десять…');
+  try {
+    const r = await fetch(`/api/projects/${S.pid}/sheet.pdf?id=${s.id}${S.share ? '&' + sq() : ''}`, { credentials: 'same-origin' });
+    if (!r.ok) { let d = {}; try { d = await r.json(); } catch (e) { /* пусто */ } throw new Error(d.error || `Ошибка ${r.status}`); }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob());
+    a.download = `${P().meta.title || 'Поход'} — ${s.title} (текст правится).pdf`.replace(/[\\/:*?"<>|]+/g, ' ');
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    toast('PDF готов. Подписи в нём — текст: правь в Acrobat, Inkscape или Illustrator');
+  } catch (e) { toast(e.message, true); } finally { off(); }
+};
 A.vkind = el => { const v = (P().variants || []).find(x => x.id === el.dataset.id); if (!v) return; v.kind = el.dataset.v; P().pieces.forEach(p => { if (p.var === v.id) p.role = v.kind; }); dirty(); paintPanel(); drawPieces(); };
 A.vshow = el => { const ll = P().pieces.filter(p => p.var === el.dataset.id).flatMap(p => p.pts.map(q => [q[0], q[1]])); if (ll.length && map) { if (isPhone() && mapSize() !== 'big') { S.mapTemp = 'big'; applyMapSize(); } map.fitBounds(L.latLngBounds(ll), { padding: [40, 40], maxZoom: 14 }); } };
 A.vunmake = el => varOp({ action: 'unmake', var: el.dataset.id });

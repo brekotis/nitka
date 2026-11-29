@@ -2,6 +2,7 @@
 import math, os, io, json, time, bisect, threading, urllib.request, urllib.error
 from concurrent.futures import ThreadPoolExecutor
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
+from . import textcap
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE = os.environ.get('NITKA_CACHE') or os.path.join(HERE, '..', 'data', 'cache')
@@ -471,12 +472,18 @@ class Overlay:
         return True
 
     def render(self):
-        return self.img.resize((self.v.W, self.v.H), Image.LANCZOS)
+        out = self.img.resize((self.v.W, self.v.H), Image.LANCZOS)
+        textcap.link(self.img, out, self.v.W / self.img.width)      # слой нарисован крупнее и уменьшен
+        return out
 
 
 # ---------------------------------------------------------------- frame & sheet
 def rot_text(img, text, f, center, angle, fill=INK):
     b = f.getbbox(text)
+    if textcap.active():      # повёрнутый текст — в запись, с тем же местом и углом
+        ox, oy = textcap.base(f, text, 'la'); vx, vy = 4 + ox - (b[2] + 8) / 2, 4 + oy - (b[3] + 8) / 2; a = math.radians(angle)
+        textcap.add(img, center[0] + vx * math.cos(a) + vy * math.sin(a), center[1] - vx * math.sin(a) + vy * math.cos(a), text, f, fill, angle)
+        return
     t = Image.new('RGBA', (b[2] + 8, b[3] + 8), (255, 255, 255, 0))
     ImageDraw.Draw(t).text((4, 4), text, font=f, fill=fill)
     t = t.rotate(angle, expand=True, resample=Image.BICUBIC)
@@ -521,6 +528,7 @@ class Sheet:
         field = Image.alpha_composite(field, gl)
         field = Image.alpha_composite(field, overlay_img)
         self.img.paste(field.convert('RGB'), (self.ox, self.oy))
+        textcap.link(overlay_img, self.img, 1.0, self.ox, self.oy)
         self._frame(la0, la1, lo0, lo1)
         # заголовок
         pt = 10.5
@@ -606,6 +614,7 @@ class Sheet:
         bg = Image.new('RGB', self.img.size, (255, 255, 255))
         from PIL import ImageChops
         bb = ImageChops.difference(self.img, bg).getbbox()
+        if bb and textcap.active(): bb = bb[:3] + (max(bb[3], textcap.bottom(self.img)),)      # текст не нарисован, но место занимает
         img = self.img.crop((0, 0, self.W, min(self.H, bb[3] + int(mm(3))))) if bb else self.img
         img.save(path, dpi=(DPI, DPI), optimize=True)
         self.size_cm = (img.width / DPI * 2.54, img.height / DPI * 2.54)

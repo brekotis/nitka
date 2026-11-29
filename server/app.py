@@ -382,6 +382,7 @@ def merge_client(stored, incoming):
 
 # ---------------------------------------------------------------- сборка в фоне
 JOBS = queue.Queue()
+PDF_SEM = threading.BoundedSemaphore(2)      # сколько PDF с редактируемым текстом собирается одновременно
 ACTIVE = {}            # pid → 'queued' | 'running'
 ORDER = []
 _jl = threading.Lock()
@@ -1062,6 +1063,10 @@ class H(BaseHTTPRequestHandler):
                 try: T_ = model.Trip(proj); return self.send(200, dict(counts=sheets_mod.work_counts(T_), glue=sheets_mod.glue_counts(T_)))
                 except ValueError: return self.send(200, dict(counts={}))
             if sub == 'zip' and m == 'GET': return self.zip(pid, proj, q.get('fmt') or 'png')
+            if sub == 'sheet.pdf' and m == 'GET':      # один лист — PDF с настоящим текстом: подписи можно править в редакторе
+                sid = str(q.get('id') or '')
+                if not re.fullmatch(r'[a-z]+(-\d+)?', sid): raise Err(400, 'Не указан лист.')
+                return self.sheet_pdf(pid, proj, sid)
         raise Err(404, 'Нет такого адреса.')
 
     def tile(self, a, q=None):
@@ -1155,6 +1160,31 @@ class H(BaseHTTPRequestHandler):
             h['Content-Disposition'] = "attachment; filename*=UTF-8''" + urllib.parse.quote(nice)
         with open(p, 'rb') as f: data = f.read()
         self.send(200, data, mimetypes.guess_type(name)[0] or 'application/octet-stream', headers=h, cache='private, max-age=31536000' if q.get('v') else 'no-cache')
+
+    def sheet_pdf(self, pid, proj, sid):
+        """Лист рисуется заново отдельным процессом (engine.cli pdf): карта без надписей + текст поверх. По нынешнему состоянию похода."""
+        d = os.path.join(render_dir(pid), '_edit'); os.makedirs(d, exist_ok=True)
+        pj = os.path.join(d, f'project-{secrets.token_hex(4)}.json'); pdf = None
+        if not PDF_SEM.acquire(timeout=120): raise Err(429, 'Сейчас собираются другие PDF — попробуй через минуту.')
+        try:
+            with open(pj, 'w', encoding='utf-8') as f: json.dump(proj, f, ensure_ascii=False)
+            try: r = subprocess.run([sys.executable, '-m', 'engine.cli', 'pdf', pj, d, sid], cwd=ROOT, capture_output=True, text=True, timeout=300)
+            except subprocess.TimeoutExpired: raise Err(500, 'Лист собирался слишком долго — попробуй ещё раз.')
+            last = ((r.stdout or '').strip().splitlines() or [''])[-1].split(' ')
+            if r.returncode != 0 or last[0] != 'ok' or len(last) < 3:
+                print('sheet.pdf failed:', pid, sid, ((r.stdout or '') + (r.stderr or ''))[-900:], file=sys.stderr, flush=True)
+                raise Err(500, 'Не получилось собрать PDF этого листа. Проверь, что лист есть в настройках «Листы», и попробуй ещё раз.')
+            pdf = ' '.join(last[1:-1])
+            with open(pdf, 'rb') as f: data = f.read()
+        finally:
+            PDF_SEM.release()
+            for x in (pj, pdf):
+                try:
+                    if x: os.remove(x)
+                except OSError: pass
+        title = re.sub(r'[\\/:*?"<>|]+', ' ', proj['meta'].get('title') or 'Поход').strip()
+        name = f'{title} — {os.path.splitext(os.path.basename(pdf))[0]} (текст правится).pdf'
+        self.send(200, data, 'application/pdf', headers={'Content-Disposition': "attachment; filename*=UTF-8''" + urllib.parse.quote(name)})
 
     def zip(self, pid, proj, fmt):
         d = render_dir(pid); sheets = read_json(os.path.join(d, 'sheets.json')) or []

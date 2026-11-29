@@ -4,7 +4,7 @@ Builder(trip, out_dir, opts).plan() → список листов; .render(id) �
 """
 import math, os
 from PIL import Image, ImageDraw, ImageChops
-from . import mapkit as mk, profile as prof
+from . import mapkit as mk, profile as prof, textcap
 from .mapkit import font, mm, INK, View, Overlay, Sheet, g_track, g_dash, g_sym, g_band, g_frame, g_exit, DAY_COLORS, ALT_COL, EXIT_RED, EXIT_INK
 from .model import GRADE_COL
 from .classify import GRADES, dist, hm
@@ -35,6 +35,7 @@ def stamp_logo(path, h_mm=12.0):
     m = int(mm(2.2)); W, H = img.size
     corner = img.crop((W - w - 3 * m, H - h - 2 * m, W, H))
     busy = ImageChops.difference(corner, Image.new('RGB', corner.size, (255, 255, 255))).convert('L').point(lambda v: 255 if v > 14 else 0).getbbox()
+    if not busy and textcap.hits(W - w - 3 * m, H - h - 2 * m, W, H): busy = True      # в углу подпись, которая не нарисована, а записана
     if busy:
         ext = Image.new('RGB', (W, H + h + m), (255, 255, 255)); ext.paste(img, (0, 0)); img = ext; H = img.height
     img.paste(lg, (W - w - m, H - h - m), lg)
@@ -701,7 +702,8 @@ class Builder:
         base, st = self.basemap(v, sc)
         ov = Overlay(v)
         self.draw_route(ov, camp_heights=True, photos=False)
-        img = Image.alpha_composite(base.convert('RGBA'), ov.render()).convert('RGB'); d = ImageDraw.Draw(img)
+        layer = ov.render(); img = Image.alpha_composite(base.convert('RGBA'), layer).convert('RGB'); d = ImageDraw.Draw(img)
+        textcap.link(layer, img)
         o = int(round(self.GLUE_OV / 2.54 * mk.DPI)); have = {(a, b) for a, b, _ in cells}; W, H = img.size
         on, off = int(mm(3)), int(mm(2)); wd = max(2, int(mm(0.3))); f = font(6.0, True, cond=True)
         def dashed(a, b, vert):

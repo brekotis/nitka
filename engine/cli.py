@@ -103,8 +103,29 @@ def build(proj_path, out, only=None):
     _write(st_path, status)
     return status
 
+def sheet_pdf(proj_path, out, sid):
+    """Один лист — в PDF с настоящим текстом (подписи правятся в редакторе). Лист рисуется заново, по нынешнему состоянию похода."""
+    from .model import Trip
+    from .sheets import Builder
+    from . import textcap
+    os.makedirs(out, exist_ok=True)
+    proj = json.load(open(proj_path, encoding='utf-8'))
+    B = Builder(Trip(proj), out, proj.get('sheets') or {})
+    p = next((x for x in B.plan() if x['id'] == sid), None)
+    if not p: raise KeyError(sid)
+    textcap.start()
+    try: r = B.render(sid)
+    finally: cap = textcap.stop()
+    pdf = r['file'][:-4] + '.pdf'
+    n = textcap.to_pdf(r['file'], cap, pdf, f"{proj.get('meta', {}).get('title') or 'Поход'} — {p['title']}")
+    os.remove(r['file'])
+    return pdf, n
+
 if __name__ == '__main__':
     a = sys.argv[1:]
+    if a and a[0] == 'pdf':
+        try: pdf, n = sheet_pdf(a[1], a[2], a[3]); print('ok', pdf, n); sys.exit(0)
+        except Exception: traceback.print_exc(); sys.exit(1)
     if a and a[0] == 'build':
         only = None
         if '--only' in a: only = set(a[a.index('--only') + 1].split(','))

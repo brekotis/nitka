@@ -9,6 +9,7 @@ draw(img, box, segs, marks, camps, ...) рисует профиль в прям�
 import math
 from PIL import Image, ImageDraw
 from .mapkit import font, mm, INK, rot_text
+from . import textcap
 
 GRID = (208, 212, 218)
 BROWN = (95, 40, 10)
@@ -105,7 +106,8 @@ def draw(img, box, segs, marks, camps, *, grade_col, orient='v', title=None, not
     items = [dict(x=m['x'], z=m['z'], img=mark_block(m, pt, grade_col), col=(120, 90, 70)) for m in marks if m.get('label', True)]
     items += [dict(x=c['x'], z=c['z'], img=camp_block(c, pt), col=(90, 110, 160), camp=True) for c in camps]
     if orient == 'v':
-        for it in items: it['img'] = it['img'].transpose(Image.ROTATE_90)
+        for it in items:
+            flat = it['img']; it['img'] = flat.transpose(Image.ROTATE_90); textcap.link(flat, it['img'], rot90=True)
     items.sort(key=lambda it: (it['x'], 0 if it.get('camp') else 1))
 
     def layout(head):
@@ -255,7 +257,7 @@ def draw(img, box, segs, marks, camps, *, grade_col, orient='v', title=None, not
     bb = back.getbbox()
     if bb: img.paste(Image.alpha_composite(img.crop(bb).convert('RGBA'), back.crop(bb)).convert('RGB'), bb[:2])
     for it, r in zip(items, placed):
-        img.paste(it['img'], (int(r[0]), int(r[1])), it['img'])
+        img.paste(it['img'], (int(r[0]), int(r[1])), it['img']); textcap.link(it['img'], img, 1.0, int(r[0]), int(r[1]))
     d = ImageDraw.Draw(img)
     # знаки ночёвок на кривой
     for c in camps:
