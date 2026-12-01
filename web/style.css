@@ -899,3 +899,11 @@ table.gdays tr.tot td { font-weight: 600; border-top: 1.5px solid var(--sky-l); 
 .gplist small { display: block; color: var(--muted); font-size: 12px; }
 .ginline { display: none; }
 @media (max-width: 880px) { .gside { display: none; } .ginline { display: grid; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1.5px solid var(--sky-l); } .ginline header .icon-btn, .ginline .chips { display: none; } }
+
+/* перевалы каталога на карте шагов: те же кружки, что в планировщике; свои перевалы — с тёмным ободком */
+.leaflet-marker-icon.catw.ro { cursor: inherit; }
+.pm.nice { filter: none; }
+.catm.pass.own { box-shadow: 0 0 0 2px var(--navy), 0 1px 4px rgba(0, 0, 0, .4); }
+.catm.own .cl { color: #0B2545; font-weight: 800; }
+.leaflet-container.zfar .catm.own .cl { display: none; }
+.mapbar .chip.lab + .chip.lab { margin-left: 0; }

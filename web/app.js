@@ -894,7 +894,7 @@ function renderEditor() {
       <span class="saved">сохранено</span><button class="btn ghost sm tbtn${S.shared ? ' on' : ''}" data-a="share" title="Поделиться — ссылка для просмотра или для совместной правки">${I.share}<span>Поделиться</span></button><button class="btn ghost sm tbtn" data-a="history" title="История — кто и что менял; любую версию можно вернуть">${I.clock}<span>История</span></button><a class="btn sm go dlall" id="dlall" hidden download title="Все готовые листы одним архивом">${I.dl}<span>Скачать всё</span></a><span class="sp"></span><nav class="steps">${stepsHtml}</nav><span class="sp"></span><span class="who">${esc(S.user.name)}</span>`;
   app.innerHTML = `<div class="ed${ro ? ' viewer' : ''}">` + topBar(bar) + `
     <div class="ed-body"><section class="panel" id="panel"></section>
-      <div class="mapwrap"><div id="map"></div><div class="mapbar">${[['otm', 'Топо'], ['gsh100', 'Генштаб'], ['esri', 'Спутник']].map(([id, t]) => `<button class="chip" data-a="base" data-base="${id}">${t}</button>`).join('')}<button class="chip lab${mapLabels() ? ' on' : ''}" data-a="mlabels" title="Показать или скрыть названия точек на карте">Подписи</button></div></div>
+      <div class="mapwrap"><div id="map"></div><div class="mapbar">${[['otm', 'Топо'], ['gsh100', 'Генштаб'], ['esri', 'Спутник']].map(([id, t]) => `<button class="chip" data-a="base" data-base="${id}">${t}</button>`).join('')}<button class="chip lab${mapLabels() ? ' on' : ''}" data-a="mlabels" title="Показать или скрыть названия точек на карте">Подписи</button><button class="chip lab${mapPasses() ? ' on' : ''}" data-a="mpasses" title="Перевалы и вершины из каталога: кружок с категорией, название и высота. Издалека — только те, что у нитки. На листы карт не попадают">Перевалы</button></div></div>
       <div class="maphandle" id="maphandle"></div>
     </div>${ro ? '' : `<nav class="tabbar">${stepsHtml}</nav>`}</div>`;
   initMap(); applyMapSize(); paintEditor(true);
@@ -930,7 +930,8 @@ function paintEditor(fit) {
   const idx = STEPS.findIndex(s => s[0] === S.step);
   $$('.step').forEach(b => { const i = STEPS.findIndex(s => s[0] === b.dataset.step); b.classList.toggle('on', i === idx); b.classList.toggle('done', i < idx); });
   $$('.mapbar .chip[data-base]').forEach(c => c.classList.toggle('on', c.dataset.base === S.base));
-  syncDl(); paintPanel(true);
+  const pc = $('.mapbar .chip[data-a="mpasses"]'); if (pc) pc.hidden = !!S.planner || !S.user;      // в планировщике каталог виден всегда — по нему строят
+  syncDl(); paintPanel(true); loadCat();
   if (!wide) { setTimeout(() => { if (!map) return; map.invalidateSize(); drawMap(fit || !mapFitted); }, 0); }
 }
 function paintPanel(top) {
@@ -1542,7 +1543,8 @@ async function build(only) {
 // ---------------------------------------------------------------- карта
 let map = null, baseLayer = null, bandLayer = null, pieceLayer = null, pointLayer = null, markers = {}, lines = {};
 let mapFitted = false;
-function destroyMap() { if (map) { map.remove(); map = null; } markers = {}; lines = {}; mapFitted = false; }
+let catLayer = null, catT = 0;      // перевалы каталога на карте шагов
+function destroyMap() { if (map) { map.remove(); map = null; catLayer = null; } markers = {}; lines = {}; mapFitted = false; }
 // Слой карты. Если плитка не пришла (внешний сервер карты не ответил), просим её ещё до четырёх раз с паузами;
 // на последней попытке сервер отдаёт увеличенный кусок более мелкого зума — лучше мутно, чем дыра.
 function tiles(base, opts = {}) {
@@ -1571,8 +1573,9 @@ function initMap() {
   map.on('zoomend', far); far();
   L.control.zoom({ position: 'bottomright' }).addTo(map);
   L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(map);
-  setBase(); bandLayer = L.layerGroup().addTo(map); pieceLayer = L.layerGroup().addTo(map); pointLayer = L.layerGroup().addTo(map);
+  setBase(); bandLayer = L.layerGroup().addTo(map); pieceLayer = L.layerGroup().addTo(map); pointLayer = L.layerGroup().addTo(map); catLayer = L.layerGroup().addTo(map);
   map.on('click', e => mapClick(e.latlng));
+  map.on('moveend', () => { clearTimeout(catT); catT = setTimeout(loadCat, 250); });
 }
 function hintOff() { const h = $('.maphint'); h && h.remove(); const m = $('#map'); if (m) m.style.cursor = ''; }
 // Режимы карты: 'add' — поставить точку, 'cut' — разрезать нитку, 'band1'/'band2' — начало и конец участка
@@ -1727,19 +1730,60 @@ function drawPieces() {
 const mapLabels = () => { try { return localStorage.nitkaLabels === '1'; } catch (e) { return false; } };
 function drawPoints() {
   if (!pointLayer) return; pointLayer.clearLayers(); markers = {};
-  const many = P().points.length > 400, labels = mapLabels();
+  const many = P().points.length > 400, labels = mapLabels(), passes = mapPasses();
   for (const q of P().points) {
     if (q.type === 'skip' && S.selPoint !== q.id) continue;
     if (many && q.type === 'photo' && S.step !== 'points') continue;
     const sel = S.selPoint === q.id;
-    const m = L.marker([q.lat, q.lon], { icon: L.divIcon({ className: '', html: `<div class="pm${sel ? ' sel' : ''}${q.on_map === false ? ' off' : ''}">${sym(q.type)}</div>`, iconSize: [22, 22], iconAnchor: [11, 11] }), draggable: sel, zIndexOffset: sel ? 1000 : (q.type === 'photo' ? -100 : 0), keyboard: false });
+    // «Перевалы»: свои перевалы и вершины — тем же кружком с категорией, что в каталоге, только с тёмным ободком
+    const nice = passes && (q.type === 'pass' || q.type === 'peak');
+    const m = L.marker([q.lat, q.lon], { icon: L.divIcon({ className: '', html: `<div class="pm${nice ? ' nice' : ''}${sel ? ' sel' : ''}${q.on_map === false ? ' off' : ''}">${nice ? passMark(q.type, q.grade, `<span class="cl">${esc(q.name || typeOf(q.type).title)}${q.h ? ' ' + q.h : ''}</span>`, ' own') : sym(q.type)}</div>`, iconSize: [22, 22], iconAnchor: [11, 11] }), draggable: sel, zIndexOffset: sel ? 1000 : (q.type === 'photo' ? -100 : 0), keyboard: false });
     // «Подписи» на карте: названия точек видны всегда (кроме фото — их слишком много), иначе — при наведении
     const campLab = q.type === 'camp' ? (q.name || (q.date ? `ночёвка ${q.date.slice(8, 10)}.${q.date.slice(5, 7)}` : '')) : '';
-    if (labels && q.type !== 'photo' && q.type !== 'skip' && (q.type !== 'camp' || campLab)) m.bindTooltip(esc(q.type === 'camp' ? campLab : ptTitle(q)), { permanent: true, direction: 'right', offset: [9, 0], className: 'tt lab', interactive: false });
+    if (labels && !nice && q.type !== 'photo' && q.type !== 'skip' && (q.type !== 'camp' || campLab)) m.bindTooltip(esc(q.type === 'camp' ? campLab : ptTitle(q)), { permanent: true, direction: 'right', offset: [9, 0], className: 'tt lab', interactive: false });
     else m.bindTooltip(ptTitle(q), { direction: 'top', offset: [0, -10], className: 'tt' });
     m.on('click', ev => { L.DomEvent.stopPropagation(ev); if (S.role === 'view') return; if (S.mode) return mapClick(ev.latlng); S.selPoint = q.id; S.selBand = null; if (!(S.ptab === 'obst' && S.obj.includes(q.type))) S.ptab = 'points'; if (S.step !== 'points') { go(`#/p/${S.pid}/points`); setTimeout(scrollToPoint, 60); } else { showPoint(q); paintPanel(); drawPoints(); scrollToPoint(); } });
     m.on('dragend', () => { const p = m.getLatLng(); q.lat = +p.lat.toFixed(6); q.lon = +p.lng.toFixed(6); dirty(); });
     m.addTo(pointLayer); markers[q.id] = m;
+  }
+  drawCat();
+}
+// ---------------------------------------------------------------- перевалы каталога на карте шагов
+// Те же кружки, что в планировщике: цвет и буквы — категория, рядом название и высота. Только на экране, на листы не попадают.
+const mapPasses = () => { try { return localStorage.nitkaPasses !== '0'; } catch (e) { return true; } };
+const passMark = (kind, grade, lab, cls = '') => kind === 'peak' ? `<div class="catm peak${cls}"><i></i>${lab}</div>`
+  : `<div class="catm pass${cls}" style="--g:${S.gcol[grade] || '#7d8a99'}"><b>${esc(grade || '')}</b>${lab}</div>`;
+const CAT = { items: new Map(), boxes: [] };
+const catOn = () => !!(map && catLayer && S.proj && S.user && !S.planner && mapPasses());
+async function loadCat() {
+  if (!catOn()) return drawCat();
+  if (map.getZoom() >= 9) {
+    const b = map.getBounds().pad(0.4), box = [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()].map(v => +v.toFixed(3));
+    if (!CAT.boxes.some(c => c[0] <= box[0] && c[1] <= box[1] && c[2] >= box[2] && c[3] >= box[3])) {
+      try { const r = await api('GET', `/api/catalog?bbox=${box.join(',')}`, undefined, false, false); if (!r.wide) CAT.boxes.push(box); r.items.forEach(c => CAT.items.set(c.id, c)); }
+      catch (e) { /* каталог недоступен — карта работает и без него */ }
+    }
+  }
+  drawCat();
+}
+function drawCat() {
+  if (!catLayer) return; catLayer.clearLayers();
+  if (!catOn()) return; const z = map.getZoom(); if (z < 9) return;
+  const vb = map.getBounds().pad(0.1), own = P().points.filter(q => q.type === 'pass' || q.type === 'peak');
+  const mine = c => own.some(q => Math.hypot((q.lat - c.lat) * 111, (q.lon - c.lon) * 111 * Math.cos(c.lat * Math.PI / 180)) < 0.3);      // уже отмечен в походе — рисуется точкой похода
+  // издалека весь каталог закрыл бы нитку — показываем только перевалы рядом с ней (1–2 км); с 12-го зума — все в кадре
+  let near = null;
+  if (z < 12) { const cell = (la, lo) => Math.round(la * 100) * 100000 + Math.round(lo * 66.7), ks = new Set();
+    for (const p of P().pieces) if (p.role !== 'skip') for (const q of p.pts) ks.add(cell(q[0], q[1]));
+    if (ks.size) near = c => { for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) if (ks.has(cell(c.lat + i * 0.01, c.lon + j * 0.015))) return true; return false; }; }
+  let n = 0;
+  for (const c of CAT.items.values()) {
+    if (!vb.contains([c.lat, c.lon]) || (c.kind === 'peak' && z < 12) || mine(c) || (near && !near(c))) continue;
+    if (++n > 500) break;
+    const lab = z >= 13 ? `<span class="cl">${esc(c.name || c.title)}${c.h ? ' ' + c.h : ''}</span>` : '';
+    // клик уходит карте: значок каталога не мешает ставить точки и резать нитку рядом с перевалом
+    const m = L.marker([c.lat, c.lon], { icon: L.divIcon({ className: 'catw ro', html: passMark(c.kind, c.grade, lab), iconSize: [24, 24], iconAnchor: [12, 12] }), keyboard: false, riseOnHover: true, zIndexOffset: -150, bubblingMouseEvents: true }).addTo(catLayer);
+    m.bindTooltip(`<b>${esc(c.title)}</b>${c.grade ? ' · ' + esc(c.grade) : ''}${c.h ? ' · ' + c.h + ' м' : ''}${c.alt ? `<br><i>${esc(c.alt)}</i>` : ''}${c.note ? `<br>${esc(c.note)}` : ''}<br><small>из каталога перевалов · на листы карт не попадает</small>`, { className: 'tt', direction: 'top', offset: [0, -10] });
   }
 }
 function showPoint(q) {
@@ -1783,6 +1827,8 @@ const A = {
   async vcopy() { try { const r = await api('POST', `/api/projects/${S.pid}/copy`, undefined, false, 'Делаю копию…'); toast('Копия готова — она твоя, её можно править'); go(`#/p/${r.id}/tracks`); } catch (e) { fail(e); } },
   vlogin() { S.proj = null; S.pid = null; clearInterval(revT); destroyMap(); renderLogin(); },
   mlabels(el) { const on = !mapLabels(); try { localStorage.nitkaLabels = on ? '1' : '0'; } catch (e) { /* ок */ } el.classList.toggle('on', on); drawPoints(); toast(on ? (map.getZoom() < 11 ? 'Названия точек включены — приблизь карту, издалека они слипаются' : 'Названия точек показаны на карте') : 'Названия точек скрыты — видны при наведении'); },
+  mpasses(el) { const on = !mapPasses(); try { localStorage.nitkaPasses = on ? '1' : '0'; } catch (e) { /* ок */ } el.classList.toggle('on', on); drawPoints(); loadCat();
+    toast(on ? (map.getZoom() < 9 ? 'Перевалы включены — приблизь карту, издалека их не видно' : 'Перевалы из каталога показаны: издалека — те, что у нитки, вблизи — все. Только на экране, на листы не попадают') : 'Перевалы каталога скрыты с карты'); },
   base(el) {
     const order = ['otm', 'gsh100', 'esri'];
     S.base = el.dataset.base === S.base && isPhone() ? order[(order.indexOf(S.base) + 1) % order.length] : el.dataset.base; localStorage.nitkaBase = S.base; setBase(); $$('.mapbar .chip[data-base]').forEach(c => c.classList.toggle('on', c.dataset.base === S.base)); },
